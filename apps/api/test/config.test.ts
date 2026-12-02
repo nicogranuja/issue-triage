@@ -7,6 +7,91 @@ const required = {
   TRIAGE_PROVIDER: 'anthropic',
 };
 
+const oauth = {
+  GITHUB_OAUTH_CLIENT_ID: 'placeholder-client-id',
+  GITHUB_OAUTH_CLIENT_SECRET: 'placeholder-client-secret',
+  GITHUB_OAUTH_CALLBACK_URL: 'https://triage.example.com/auth/callback',
+  SESSION_SECRET: 'placeholder-session-secret-0123456789abcdef',
+  REVIEW_REPOSITORY: 'octo-org/widgets',
+};
+
+describe('loadConfig: GitHub sign-in', () => {
+  it('turns sign-in on when every setting is present, with no scopes by default', () => {
+    expect(loadConfig({ ...required, ...oauth }).auth).toEqual({
+      mode: 'github',
+      clientId: oauth.GITHUB_OAUTH_CLIENT_ID,
+      clientSecret: oauth.GITHUB_OAUTH_CLIENT_SECRET,
+      callbackUrl: oauth.GITHUB_OAUTH_CALLBACK_URL,
+      sessionSecret: oauth.SESSION_SECRET,
+      repository: { owner: 'octo-org', name: 'widgets' },
+      scopes: [],
+      sessionTtlMs: 8 * 60 * 60 * 1000,
+      secureCookies: true,
+    });
+  });
+
+  it('is all or none, naming the missing settings but never the values', () => {
+    const partial: Record<string, string> = { ...oauth };
+    delete partial.SESSION_SECRET;
+    let message = '';
+    try {
+      loadConfig({ ...required, ...partial });
+    } catch (error) {
+      expect(error).toBeInstanceOf(ConfigError);
+      message = (error as Error).message;
+    }
+    expect(message).toMatch(/SESSION_SECRET/);
+    expect(message).not.toMatch(/placeholder/);
+  });
+
+  it('is required in production', () => {
+    expect(() => loadConfig({ ...required, NODE_ENV: 'production' })).toThrow(
+      /GitHub sign-in is required in production/,
+    );
+    expect(loadConfig({ ...required, ...oauth, NODE_ENV: 'production' }).auth.mode).toBe('github');
+  });
+
+  it('allows plain http and insecure cookies only on localhost', () => {
+    const local = loadConfig({
+      ...required,
+      ...oauth,
+      GITHUB_OAUTH_CALLBACK_URL: 'http://localhost:5173/auth/callback',
+    }).auth;
+    expect(local.mode === 'github' && local.secureCookies).toBe(false);
+    expect(() =>
+      loadConfig({
+        ...required,
+        ...oauth,
+        GITHUB_OAUTH_CALLBACK_URL: 'http://triage.example.com/auth/callback',
+      }),
+    ).toThrow(/must be https unless it is on localhost/);
+    expect(() =>
+      loadConfig({
+        ...required,
+        ...oauth,
+        GITHUB_OAUTH_CALLBACK_URL: 'https://triage.example.com/elsewhere',
+      }),
+    ).toThrow(/must end in \/auth\/callback/);
+  });
+
+  it('parses configurable scopes and rejects odd ones', () => {
+    const auth = loadConfig({ ...required, ...oauth, GITHUB_OAUTH_SCOPES: 'repo, read:org' }).auth;
+    expect(auth.mode === 'github' && auth.scopes).toEqual(['repo', 'read:org']);
+    expect(() => loadConfig({ ...required, ...oauth, GITHUB_OAUTH_SCOPES: 'repo&x=1' })).toThrow(
+      /GITHUB_OAUTH_SCOPES/,
+    );
+  });
+
+  it('rejects a short session secret and a malformed repository', () => {
+    expect(() => loadConfig({ ...required, ...oauth, SESSION_SECRET: 'short' })).toThrow(
+      /SESSION_SECRET/,
+    );
+    expect(() => loadConfig({ ...required, ...oauth, REVIEW_REPOSITORY: 'widgets' })).toThrow(
+      /REVIEW_REPOSITORY/,
+    );
+  });
+});
+
 describe('loadConfig', () => {
   it('applies defaults and uses PGlite when DATABASE_URL is unset', () => {
     expect(loadConfig(required)).toEqual({
@@ -24,6 +109,7 @@ describe('loadConfig', () => {
       },
       worker: { concurrency: 1, maxAttempts: 5, writeBackMode: 'github' },
       review: { priorityLabels: {}, writeBackDelayMs: 10_000 },
+      auth: { mode: 'dev' },
       seedDemoData: false,
     });
   });

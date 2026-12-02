@@ -91,8 +91,54 @@ const processEnvSchema = databaseEnvSchema
     }
   });
 
+/** The GitHub sign-in settings: all set (sign-in on) or none (dev mode, the local reviewer). */
+export const OAUTH_VARIABLES = [
+  'GITHUB_OAUTH_CLIENT_ID',
+  'GITHUB_OAUTH_CLIENT_SECRET',
+  'GITHUB_OAUTH_CALLBACK_URL',
+  'SESSION_SECRET',
+  'REVIEW_REPOSITORY',
+] as const;
+
+const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/** Whether a URL is on this machine, where cookies can't be `Secure` over plain http. */
+export function isLocalUrl(url: URL): boolean {
+  return LOOPBACK_HOSTNAMES.has(url.hostname);
+}
+
 const serverEnvSchema = processEnvSchema
   .safeExtend({
+    GITHUB_OAUTH_CLIENT_ID: z.string().trim().min(1).optional(),
+    GITHUB_OAUTH_CLIENT_SECRET: z.string().trim().min(1).optional(),
+    /** The callback URL registered on the OAuth app, ending in `/auth/callback`. */
+    GITHUB_OAUTH_CALLBACK_URL: z
+      .url({ protocol: /^https?$/, error: 'must be an http(s) URL' })
+      .refine((value) => new URL(value).pathname === '/auth/callback', {
+        message: 'must end in /auth/callback',
+      })
+      .refine((value) => value.startsWith('https:') || isLocalUrl(new URL(value)), {
+        message: 'must be https unless it is on localhost',
+      })
+      .optional(),
+    /** Signs the session cookies. */
+    SESSION_SECRET: z.string().min(32, 'must be at least 32 characters').optional(),
+    /** Who may review: collaborators with write (or triage) access to this `owner/name`. */
+    REVIEW_REPOSITORY: z
+      .string()
+      .regex(/^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/, 'must look like owner/name')
+      .optional(),
+    /**
+     * OAuth scopes to request, separated by spaces or commas. None is enough for a public
+     * `REVIEW_REPOSITORY`; a private one needs `repo`.
+     */
+    GITHUB_OAUTH_SCOPES: z
+      .string()
+      .default('')
+      .transform((value) => value.split(/[\s,]+/).filter(Boolean))
+      .pipe(z.array(z.string().regex(/^[a-z:_]{1,40}$/, 'must be GitHub scope names'))),
+    /** How long a sign-in lasts. The collaborator check runs again at the next sign-in. */
+    SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(24).default(8),
     HOST: z.string().min(1).default('127.0.0.1'),
     PORT: z.coerce.number().int().min(0).max(65_535).default(3000),
     /** Shared secret configured on the GitHub webhook; used to verify `X-Hub-Signature-256`. */
@@ -105,6 +151,23 @@ const serverEnvSchema = processEnvSchema
     SEED_DEMO_DATA: z.stringbool().default(false),
   })
   .superRefine((env, ctx) => {
+    const missing = OAUTH_VARIABLES.filter((name) => env[name] === undefined);
+    if (missing.length > 0 && missing.length < OAUTH_VARIABLES.length) {
+      for (const name of missing) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [name],
+          message: `is required with the other GitHub sign-in settings (${OAUTH_VARIABLES.join(', ')}), or unset them all for dev mode`,
+        });
+      }
+    }
+    if (missing.length === OAUTH_VARIABLES.length && env.NODE_ENV === 'production') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['GITHUB_OAUTH_CLIENT_ID'],
+        message: 'GitHub sign-in is required in production (dev mode is for local development)',
+      });
+    }
     if (env.SEED_DEMO_DATA && env.NODE_ENV === 'production') {
       ctx.addIssue({
         code: 'custom',
@@ -151,11 +214,31 @@ export interface ProcessConfig {
   github: { token?: string };
 }
 
+/**
+ * How reviewers are identified. `github`: GitHub sign-in, with sessions. `dev`: no sign-in;
+ * every review is by the `local` reviewer, and only requests from this machine are served.
+ */
+export type AuthConfig =
+  | {
+      mode: 'github';
+      clientId: string;
+      clientSecret: string;
+      callbackUrl: string;
+      sessionSecret: string;
+      repository: { owner: string; name: string };
+      scopes: string[];
+      sessionTtlMs: number;
+      /** `Secure` cookies, except when the app runs on localhost over http. */
+      secureCookies: boolean;
+    }
+  | { mode: 'dev' };
+
 /** Validated runtime configuration of the API server. Built once at startup, passed down. */
 export interface Config extends ProcessConfig {
   server: { host: string; port: number };
   github: { token?: string; webhookSecret: string };
   review: { priorityLabels: PriorityLabels; writeBackDelayMs: number };
+  auth: AuthConfig;
   seedDemoData: boolean;
 }
 
@@ -231,6 +314,32 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       priorityLabels: parsed.PRIORITY_LABELS ?? {},
       writeBackDelayMs: parsed.WRITE_BACK_DELAY_MS,
     },
+    auth: toAuthConfig(parsed),
     seedDemoData: parsed.SEED_DEMO_DATA,
+  };
+}
+
+function toAuthConfig(env: z.output<typeof serverEnvSchema>): AuthConfig {
+  const {
+    GITHUB_OAUTH_CLIENT_ID: clientId,
+    GITHUB_OAUTH_CLIENT_SECRET: clientSecret,
+    GITHUB_OAUTH_CALLBACK_URL: callbackUrl,
+    SESSION_SECRET: sessionSecret,
+    REVIEW_REPOSITORY: repository,
+  } = env;
+  if (!clientId || !clientSecret || !callbackUrl || !sessionSecret || !repository) {
+    return { mode: 'dev' };
+  }
+  const [owner = '', name = ''] = repository.split('/');
+  return {
+    mode: 'github',
+    clientId,
+    clientSecret,
+    callbackUrl,
+    sessionSecret,
+    repository: { owner, name },
+    scopes: env.GITHUB_OAUTH_SCOPES,
+    sessionTtlMs: env.SESSION_TTL_HOURS * 60 * 60 * 1000,
+    secureCookies: !isLocalUrl(new URL(callbackUrl)),
   };
 }
