@@ -53,11 +53,10 @@ an empty database: two fictional repositories with issues and suggestions writte
 project. `npm run seed` reloads the demo data (stop `npm run dev` first: PGlite belongs to one
 process); deleting `apps/api/.data` starts over.
 
-> [!WARNING]
-> The review API has no authentication yet (GitHub sign-in is the last roadmap milestone).
-> The server listens on `127.0.0.1` by default and warns if `HOST` is anything else. Don't
-> expose it to a network. Until then, changes must be sent as JSON, which a cross-site form
-> cannot do.
+> [!NOTE]
+> `npm run dev` runs in **dev mode**: GitHub sign-in isn't configured, so every review is by the
+> `local` reviewer and the review API answers only requests from this machine. See
+> [Authentication](#authentication) to turn sign-in on.
 
 To run against your own repositories, copy `.env.example` to `.env`, set
 `GITHUB_WEBHOOK_SECRET`, `GITHUB_TOKEN`, and `WRITE_BACK_MODE=github`, and set
@@ -109,6 +108,47 @@ flowchart LR
    an accepted decision can never be lost between the two.
 6. **Write-back.** After a short undo window, a worker re-reads the repository's labels and the
    issue's labels from GitHub and applies the change.
+
+## Authentication
+
+The review UI and API need a GitHub sign-in: only people with triage access or more to one
+repository (`REVIEW_REPOSITORY`, `owner/name`) can review, and each review is recorded under
+the reviewer's GitHub login. Without a session the API answers 401; signed in without access, 403.
+
+**Setting it up.** Create an OAuth app (GitHub → Settings → Developer settings → OAuth Apps).
+Its callback URL is the app's origin plus `/auth/callback`: `https://triage.example.com/auth/callback`,
+or `http://localhost:5173/auth/callback` with `npm run dev` (Vite proxies `/auth` to the API).
+Then set all five of `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`,
+`GITHUB_OAUTH_CALLBACK_URL`, `SESSION_SECRET` (at least 32 characters:
+`openssl rand -hex 32`), and `REVIEW_REPOSITORY`. They are all or none: setting some fails at
+startup, naming the missing ones. Production (`NODE_ENV=production`) requires them.
+
+**Scopes.** `GITHUB_OAUTH_SCOPES` is empty by default, so the token can only read public
+information, which is enough for a public review repository. A private one needs `repo`
+([GitHub's scope list](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps)).
+Access is read from `GET /repos/{owner}/{repo}` with the user's own token (its `permissions`
+are the user's): the collaborators endpoint would need `repo` and `read:org` even for a public
+repository ([docs](https://docs.github.com/en/rest/collaborators/collaborators)).
+
+**How it works.** `/auth/login` stores a random `state` and a PKCE verifier server side (GitHub
+OAuth apps support PKCE with S256,
+[docs](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps)),
+behind a signed pre-session cookie that lasts 10 minutes and works once. The callback checks
+`state` in constant time, exchanges the code with the verifier, reads the user and their access
+(cached for 5 minutes), and starts a session with a **new** id (so an id planted before
+sign-in is useless after it), then redirects to `/`. The GitHub token is used for those two
+calls and dropped, never stored. The session cookie is signed, `HttpOnly`, `SameSite=Lax`,
+`Secure` unless the callback URL is on localhost, and lasts `SESSION_TTL_HOURS` (default 8).
+The database keeps only SHA-256 hashes of cookie ids. Logs never carry the code, `state`, the
+token, or cookie values (`/auth/` URLs are logged without their query string). Sign out
+(`POST /auth/logout`, JSON only like every other change) deletes the session.
+
+Access is checked at sign-in, so someone removed from the repository keeps it until their
+session expires (at most `SESSION_TTL_HOURS`).
+
+**Dev mode (local development only).** With none of the sign-in settings, there are no
+sessions: the API serves only requests from this machine (by socket address), all as the
+`local` reviewer, and logs a warning at startup. Never expose a dev-mode server to a network.
 
 ## Review
 
