@@ -38,8 +38,10 @@ describe('migrations', () => {
     );
     expect(tables.map((t) => t.table_name)).toEqual([
       'issues',
+      'oauth_logins',
       'repositories',
       'reviews',
+      'sessions',
       'triage_jobs',
       'triage_suggestions',
       'webhook_deliveries',

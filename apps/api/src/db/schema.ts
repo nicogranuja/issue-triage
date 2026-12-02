@@ -296,3 +296,46 @@ export const webhookDeliveries = pgTable(
   },
   (t) => [index('webhook_deliveries_received_at_idx').on(t.receivedAt)],
 );
+
+/**
+ * A sign-in in progress: between `/auth/login` and GitHub's redirect back to `/auth/callback`.
+ * Keyed by the SHA-256 of the random id in the browser's short-lived pre-session cookie, so the
+ * table never holds a usable cookie value. `state` and the PKCE `code_verifier` stay server side;
+ * each row is used once and expires after a few minutes.
+ */
+export const oauthLogins = pgTable(
+  'oauth_logins',
+  {
+    idHash: text('id_hash').primaryKey(),
+    state: text('state').notNull(),
+    codeVerifier: text('code_verifier').notNull(),
+    createdAt: createdAt(),
+    expiresAt: timestamptz('expires_at').notNull(),
+  },
+  (t) => [index('oauth_logins_expires_at_idx').on(t.expiresAt)],
+);
+
+/**
+ * A signed-in reviewer. Keyed by the SHA-256 of the session id in the cookie (a database dump
+ * holds no usable session). Every sign-in creates a new row with a new id, so a session id seen
+ * before sign-in is never the one after it (no session fixation).
+ *
+ * No GitHub token is stored: the collaborator check runs once, at sign-in, and its result is
+ * kept as `can_review` until the session expires.
+ */
+export const sessions = pgTable(
+  'sessions',
+  {
+    idHash: text('id_hash').primaryKey(),
+    githubUserId: bigint('github_user_id', { mode: 'number' }).notNull(),
+    githubLogin: text('github_login').notNull(),
+    /** Whether the collaborator check passed at sign-in. */
+    canReview: boolean('can_review').notNull(),
+    createdAt: createdAt(),
+    expiresAt: timestamptz('expires_at').notNull(),
+  },
+  (t) => [
+    index('sessions_expires_at_idx').on(t.expiresAt),
+    index('sessions_github_user_id_idx').on(t.githubUserId),
+  ],
+);
