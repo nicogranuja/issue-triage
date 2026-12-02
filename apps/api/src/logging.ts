@@ -161,6 +161,35 @@ function logMethod(this: Logger, args: unknown[], method: (...args: unknown[]) =
   method.apply(this, [first, ...rest]);
 }
 
+/** What a request log line keeps of a request. */
+export interface SafeRequest {
+  method?: string;
+  url?: string;
+  remoteAddress?: string;
+}
+
+/**
+ * The pino serializer for Fastify's `req`. The sign-in callback's query string carries GitHub's
+ * one-time code and the `state`, so `/auth/` URLs are logged without their query string. No
+ * headers (so no cookies) are ever logged.
+ */
+export function serializeRequest(value: unknown): SafeRequest {
+  const request = value as { method?: unknown; url?: unknown; ip?: unknown } | null;
+  const safe: SafeRequest = {};
+  if (typeof request?.method === 'string') {
+    safe.method = request.method;
+  }
+  if (typeof request?.url === 'string') {
+    const [path = '', query] = request.url.split('?', 2);
+    safe.url =
+      path.startsWith('/auth/') && query !== undefined ? `${path}?[redacted]` : request.url;
+  }
+  if (typeof request?.ip === 'string') {
+    safe.remoteAddress = request.ip;
+  }
+  return safe;
+}
+
 export interface LoggerOptions {
   level?: LevelWithSilentOrString;
   name?: string;
@@ -174,12 +203,12 @@ export interface LoggerOptions {
 export function createLogger(options: LoggerOptions = {}, destination?: DestinationStream): Logger {
   const pinoOptions = {
     ...options,
-    serializers: { err: serializeError },
+    serializers: { err: serializeError, req: serializeRequest },
     formatters: { log: serializeErrorsIn },
     hooks: { logMethod: logMethod as never },
     // Defense in depth: nothing should log headers, but if something does, drop them.
     redact: {
-      paths: ['headers', '*.headers', 'authorization', '*.authorization'],
+      paths: ['headers', '*.headers', 'authorization', '*.authorization', 'cookie', '*.cookie'],
       remove: true,
     },
   };

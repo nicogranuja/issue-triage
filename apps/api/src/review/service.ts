@@ -16,8 +16,8 @@ import { enqueueWriteBackJob, isUniqueViolation } from '../triage/queue.js';
 import { findPendingSuggestionId, findReview, writeBackUntouched } from './queries.js';
 
 /**
- * Who reviews, until sign-in exists. The review API has no authentication yet (it listens on
- * 127.0.0.1 only); GitHub sign-in on the roadmap replaces this with the reviewer's login.
+ * Who reviews in dev mode (no GitHub sign-in configured, requests from this machine only). With
+ * sign-in, reviews are recorded under the session's GitHub login.
  */
 export const LOCAL_REVIEWER = 'local';
 

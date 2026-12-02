@@ -8,6 +8,7 @@ import {
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
 
+import type { ResolveReviewer } from '../auth/routes.js';
 import type { Database } from '../db/client.js';
 import { record } from '../telemetry/metrics.js';
 import {
@@ -29,6 +30,8 @@ export interface ReviewRoutesOptions {
   db: Database;
   priorityLabels: PriorityLabels;
   writeBackDelayMs: number;
+  /** Who the reviewer is: a signed-in collaborator, or `local` in dev mode. */
+  resolveReviewer: ResolveReviewer;
 }
 
 const idParamsSchema = z.object({
@@ -86,15 +89,32 @@ function sendReviewError(reply: FastifyReply, error: unknown): FastifyReply {
 /**
  * The review API under `/api`: the queue, one suggestion in detail, and reviews.
  *
- * It has no authentication yet, so the server listens on 127.0.0.1 by default; sign-in is on
- * the roadmap. Requests that change data must be JSON (or carry no body): a cross-site form can
- * only send form encodings or text/plain, and a cross-site `fetch` with JSON or DELETE needs a
- * CORS preflight this API never grants.
+ * Every route needs a reviewer: a GitHub session whose user passed the collaborator check (401
+ * without a session, 403 without access), or, in dev mode only, a request from this machine.
+ * Reviews are recorded under the session's login. Requests that change data must be JSON (or
+ * carry no body): a cross-site form can only send form encodings or text/plain, and a
+ * cross-site `fetch` with JSON or DELETE needs a CORS preflight this API never grants.
  */
 export const reviewRoutes: FastifyPluginAsync<ReviewRoutesOptions> = async (
   app,
-  { db, priorityLabels, writeBackDelayMs },
+  { db, priorityLabels, writeBackDelayMs, resolveReviewer },
 ) => {
+  const reviewers = new WeakMap<object, string>();
+  app.addHook('onRequest', async (request, reply) => {
+    const result = await resolveReviewer(request);
+    if (!result.ok) {
+      return reply.code(result.status).send({ error: result.error } satisfies ErrorResponse);
+    }
+    reviewers.set(request, result.login);
+  });
+  const reviewerOf = (request: object): string => {
+    const login = reviewers.get(request);
+    if (login === undefined) {
+      throw new Error('The review API ran a route without a reviewer');
+    }
+    return login;
+  };
+
   app.addHook('preValidation', async (request, reply) => {
     if (request.method !== 'POST') {
       return;
@@ -148,7 +168,11 @@ export const reviewRoutes: FastifyPluginAsync<ReviewRoutesOptions> = async (
       return reply;
     }
     try {
-      const review = await submitReview(db, params.id, body, { priorityLabels, writeBackDelayMs });
+      const review = await submitReview(db, params.id, body, {
+        priorityLabels,
+        writeBackDelayMs,
+        reviewerLogin: reviewerOf(request),
+      });
       request.log.info(
         { suggestionId: params.id, decision: review.decision, writeBack: review.writeBack?.jobId },
         'suggestion reviewed',

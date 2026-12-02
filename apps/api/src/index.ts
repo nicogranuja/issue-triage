@@ -56,10 +56,10 @@ async function main(): Promise<void> {
   process.once('SIGTERM', shutdown);
 
   await app.listen({ host: config.server.host, port: config.server.port });
-  if (!isLoopback(config.server.host)) {
+  if (config.auth.mode === 'dev') {
     logger.warn(
-      { host: config.server.host },
-      'the review API has no authentication yet: anyone who can reach this address can review and write to GitHub',
+      isLoopback(config.server.host) ? {} : { host: config.server.host },
+      'dev mode: GitHub sign-in is not configured, so the review API serves only requests from this machine, as the "local" reviewer',
     );
   }
 }

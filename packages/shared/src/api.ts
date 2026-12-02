@@ -321,3 +321,15 @@ export const recentReviewsResponseSchema = z.object({
   ),
 });
 export type RecentReviewsResponse = z.infer<typeof recentReviewsResponseSchema>;
+
+/**
+ * `GET /auth/session`: who is signed in. `github`: a GitHub sign-in (`canReview` says whether
+ * the collaborator check passed). `dev`: no sign-in configured; everyone on this machine is the
+ * `local` reviewer.
+ */
+export const sessionResponseSchema = z.object({
+  mode: z.enum(['github', 'dev']),
+  login: z.string(),
+  canReview: z.boolean(),
+});
+export type SessionResponse = z.infer<typeof sessionResponseSchema>;
