@@ -1,4 +1,4 @@
-import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
+import type { FastifyBaseLogger, FastifyInstance, LightMyRequestResponse } from 'fastify';
 import { pino } from 'pino';
 
 import { buildApp } from '../../src/app.js';
@@ -11,6 +11,7 @@ export const TEST_WEBHOOK_SECRET = 'test-webhook-secret-0123456789';
 export function createTestApp(
   database: DatabaseHandle,
   env: Record<string, string> = {},
+  options: { githubFetch?: typeof fetch; logger?: FastifyBaseLogger } = {},
 ): Promise<FastifyInstance> {
   const config = loadConfig({
     GITHUB_WEBHOOK_SECRET: TEST_WEBHOOK_SECRET,
@@ -18,7 +19,12 @@ export function createTestApp(
     TRIAGE_PROVIDER: 'fake',
     ...env,
   });
-  return buildApp({ config, db: database.db, logger: pino({ level: 'silent' }) });
+  return buildApp({
+    config,
+    db: database.db,
+    logger: options.logger ?? pino({ level: 'silent' }),
+    ...(options.githubFetch && { githubFetch: options.githubFetch }),
+  });
 }
 
 export interface Delivery {
