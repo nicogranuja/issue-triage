@@ -17,6 +17,8 @@ export default defineConfig({
     // The API runs separately in development (`npm run dev` starts both).
     proxy: {
       '/api': apiUrl,
+      // Sign-in: in development, register http://localhost:5173/auth/callback on the OAuth app.
+      '/auth': apiUrl,
       '/healthz': apiUrl,
     },
   },

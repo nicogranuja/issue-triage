@@ -5,6 +5,7 @@ import {
   recentReviewsResponseSchema,
   repositoriesResponseSchema,
   reviewResponseSchema,
+  sessionResponseSchema,
   suggestionDetailSchema,
   type ConflictResponse,
   type QueueFilters,
@@ -13,6 +14,7 @@ import {
   type RepositoriesResponse,
   type Review,
   type ReviewRequest,
+  type SessionResponse,
   type SuggestionDetail,
 } from '@issue-triage/shared';
 import type { z } from 'zod';
@@ -89,6 +91,9 @@ const json = (body: unknown): RequestInit => ({
 });
 
 export const api = {
+  /** Who is signed in. A 401 means no one is (GitHub sign-in is on and there is no session). */
+  session: (): Promise<SessionResponse> => request(sessionResponseSchema, '/auth/session'),
+  logout: (): Promise<undefined> => request(null, '/auth/logout', json({})),
   queue: (filters: QueueFilters, cursor?: string): Promise<QueueResponse> =>
     request(queueResponseSchema, `/api/queue${queueParams(filters, cursor)}`),
   repositories: (): Promise<RepositoriesResponse> =>

@@ -3,6 +3,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { App } from './App.tsx';
+import { AuthGate } from './components/AuthGate.tsx';
 import { ToastProvider } from './components/Toasts.tsx';
 import './styles.css';
 
@@ -21,7 +22,7 @@ createRoot(root).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <ToastProvider>
-        <App />
+        <AuthGate>{(account) => <App account={account} />}</AuthGate>
       </ToastProvider>
     </QueryClientProvider>
   </StrictMode>,

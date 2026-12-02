@@ -11,6 +11,8 @@ test('accept with the keyboard: the item leaves the queue and its write-back is 
   request,
 }) => {
   await page.goto('/');
+  // The e2e API runs in dev mode (no GitHub sign-in configured): the local reviewer, no sign-in.
+  await expect(page.getByText('local (dev mode)')).toBeVisible();
 
   const queue = page.getByRole('list', { name: 'Suggestions to review' });
   const first = queue.getByRole('button').first();

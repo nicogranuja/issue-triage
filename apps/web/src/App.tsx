@@ -1,6 +1,6 @@
 import type { QueueFilters, Review, ReviewRequest } from '@issue-triage/shared';
 import { useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import styles from './App.module.css';
 import type { ApiError } from './api/client.ts';
@@ -61,7 +61,12 @@ function inQueueList(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest('[data-queue-list]') !== null;
 }
 
-export function App() {
+export interface AppProps {
+  /** Who is signed in, with sign-out: shown in the top bar. */
+  account?: ReactNode;
+}
+
+export function App({ account }: AppProps = {}) {
   const initial = useMemo(() => readUrlState(), []);
   const [filters, setFilters] = useState<QueueFilters>(initial.filters);
   const [view, setView] = useState<View>(initial.view);
@@ -400,6 +405,7 @@ export function App() {
         </nav>
         {view === 'queue' && <Filters filters={filters} onChange={changeFilters} />}
         <div className={styles.tools}>
+          {account}
           <button
             type="button"
             className={styles.tool}
