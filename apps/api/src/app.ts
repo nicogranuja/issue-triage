@@ -5,6 +5,7 @@ import type { Config } from './config.js';
 import type { Database } from './db/client.js';
 import { reviewRoutes } from './review/routes.js';
 import { healthRoutes } from './routes/health.js';
+import { registerHostCheck } from './security/hosts.js';
 import { githubWebhookRoutes } from './webhooks/routes.js';
 
 export interface AppDependencies {
@@ -36,6 +37,8 @@ export async function buildApp({
     return reply.code(statusCode).send({ error: error.message });
   });
 
+  // First, so a request for another host name (DNS rebinding) reaches nothing else.
+  registerHostCheck(app, config.server.allowedHosts);
   await app.register(healthRoutes);
   await app.register(githubWebhookRoutes, { db, secret: config.github.webhookSecret });
   const resolveReviewer = await registerAuth(app, {

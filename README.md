@@ -150,6 +150,16 @@ session expires (at most `SESSION_TTL_HOURS`).
 sessions: the API serves only requests from this machine (by socket address), all as the
 `local` reviewer, and logs a warning at startup. Never expose a dev-mode server to a network.
 
+### Request protections
+
+**`Host` check (DNS rebinding).** Every request must carry an allowed `Host` header, read raw
+(never `X-Forwarded-Host`); anything else, including no `Host` at all, gets 421 with no detail.
+In dev mode the allowed names are `localhost`, `127.0.0.1`, and `[::1]` with the API's port
+(`npm run dev` adds the same names with the Vite port, since its proxy forwards the browser's
+`Host`). With sign-in on, it is the callback URL's host. `ALLOWED_HOSTS` (comma separated,
+`name` or `name:port`) adds more, for example an internal name behind a proxy. `/healthz` is
+exempt, so load balancers can probe it by IP address; it answers only `{"status":"ok"}`.
+
 ## Review
 
 The review UI lists pending suggestions for open issues, most urgent first, then oldest first,

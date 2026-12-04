@@ -312,6 +312,7 @@ describe('log safety', () => {
       const config = loadConfig({
         GITHUB_WEBHOOK_SECRET: WEBHOOK_SECRET,
         TRIAGE_PROVIDER: 'fake',
+        ALLOWED_HOSTS: 'localhost:80',
       });
       const app = await buildApp({ config, db: broken.db, logger: logs.logger });
       const delivery = issuesPayload('issues.opened');

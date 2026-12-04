@@ -17,6 +17,8 @@ export function createTestApp(
     GITHUB_WEBHOOK_SECRET: TEST_WEBHOOK_SECRET,
     LOG_LEVEL: 'silent',
     TRIAGE_PROVIDER: 'fake',
+    // `app.inject()` sends `Host: localhost:80` unless a test sets another.
+    ALLOWED_HOSTS: 'localhost:80',
     ...env,
   });
   return buildApp({

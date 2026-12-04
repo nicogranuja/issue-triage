@@ -96,7 +96,11 @@ describe('loadConfig', () => {
   it('applies defaults and uses PGlite when DATABASE_URL is unset', () => {
     expect(loadConfig(required)).toEqual({
       nodeEnv: 'development',
-      server: { host: '127.0.0.1', port: 3000 },
+      server: {
+        host: '127.0.0.1',
+        port: 3000,
+        allowedHosts: ['localhost:3000', '127.0.0.1:3000', '[::1]:3000'],
+      },
       logLevel: 'info',
       database: { driver: 'pglite', dataDir: '.data/pglite' },
       github: { webhookSecret: required.GITHUB_WEBHOOK_SECRET },

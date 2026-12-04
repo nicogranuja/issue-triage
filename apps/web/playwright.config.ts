@@ -48,6 +48,8 @@ export default defineConfig({
         WRITE_BACK_DELAY_MS: '1000',
         GITHUB_TOKEN: '',
         LOG_LEVEL: 'warn',
+        // Vite's proxy forwards the browser's Host (the web port) to the API.
+        ALLOWED_HOSTS: `127.0.0.1:${WEB_PORT},localhost:${WEB_PORT}`,
       },
     },
     {

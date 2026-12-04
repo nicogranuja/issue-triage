@@ -2,6 +2,7 @@ import { PRIORITIES, type PriorityLabels } from '@issue-triage/shared';
 import { z } from 'zod';
 
 import { LOG_MESSAGE } from './logging.js';
+import { allowedHosts } from './security/hosts.js';
 import { PROMPT_VERSION, PROMPT_VERSIONS, type PromptVersion } from './triage/prompt.js';
 import {
   TRIAGE_EFFORTS,
@@ -140,6 +141,24 @@ const serverEnvSchema = processEnvSchema
     /** How long a sign-in lasts. The collaborator check runs again at the next sign-in. */
     SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(24).default(8),
     HOST: z.string().min(1).default('127.0.0.1'),
+    /**
+     * Extra `Host` header values to accept, comma separated, as `name` or `name:port` (the
+     * DNS-rebinding check; see `security/hosts.ts`). The app's own names are always accepted.
+     */
+    ALLOWED_HOSTS: z
+      .string()
+      .default('')
+      .transform((value) => value.split(/[\s,]+/).filter(Boolean))
+      .pipe(
+        z.array(
+          z
+            .string()
+            .regex(
+              /^([a-z0-9-]+(\.[a-z0-9-]+)*|\[[0-9a-f:.]+\])(:\d{1,5})?$/i,
+              'must be host names, optionally with a port',
+            ),
+        ),
+      ),
     PORT: z.coerce.number().int().min(0).max(65_535).default(3000),
     /** Shared secret configured on the GitHub webhook; used to verify `X-Hub-Signature-256`. */
     GITHUB_WEBHOOK_SECRET: z.string().min(16, 'must be at least 16 characters'),
@@ -235,7 +254,12 @@ export type AuthConfig =
 
 /** Validated runtime configuration of the API server. Built once at startup, passed down. */
 export interface Config extends ProcessConfig {
-  server: { host: string; port: number };
+  server: {
+    host: string;
+    port: number;
+    /** `Host` header values the API answers (the DNS-rebinding check). */
+    allowedHosts: string[];
+  };
   github: { token?: string; webhookSecret: string };
   review: { priorityLabels: PriorityLabels; writeBackDelayMs: number };
   auth: AuthConfig;
@@ -306,15 +330,24 @@ export function loadProcessConfig(env: NodeJS.ProcessEnv = process.env): Process
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const parsed = parseEnv(serverEnvSchema, env);
   const base = toProcessConfig(parsed);
+  const auth = toAuthConfig(parsed);
   return {
     ...base,
-    server: { host: parsed.HOST, port: parsed.PORT },
+    server: {
+      host: parsed.HOST,
+      port: parsed.PORT,
+      allowedHosts: allowedHosts({
+        port: parsed.PORT,
+        ...(auth.mode === 'github' && { callbackUrl: auth.callbackUrl }),
+        extra: parsed.ALLOWED_HOSTS,
+      }),
+    },
     github: { ...base.github, webhookSecret: parsed.GITHUB_WEBHOOK_SECRET },
     review: {
       priorityLabels: parsed.PRIORITY_LABELS ?? {},
       writeBackDelayMs: parsed.WRITE_BACK_DELAY_MS,
     },
-    auth: toAuthConfig(parsed),
+    auth,
     seedDemoData: parsed.SEED_DEMO_DATA,
   };
 }
