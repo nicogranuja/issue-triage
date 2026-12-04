@@ -273,7 +273,7 @@ export const reviewRequestSchema = z.discriminatedUnion('decision', [
       note: noteSchema.optional(),
     })
     .refine((edit) => (edit.labels === undefined) === (edit.baseLabels === undefined), {
-      message: 'labels and baseLabels go together',
+      error: 'labels and baseLabels go together',
       path: ['baseLabels'],
     }),
   z.strictObject({

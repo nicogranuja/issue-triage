@@ -31,7 +31,7 @@ export const priorityLabelsSchema = z
       const names = Object.values(labels);
       return new Set(names.map((name) => name.toLowerCase())).size === names.length;
     },
-    { message: 'maps two priorities to the same label' },
+    { error: 'maps two priorities to the same label' },
   );
 
 const databaseEnvSchema = z.object({
@@ -116,10 +116,10 @@ const serverEnvSchema = processEnvSchema
     GITHUB_OAUTH_CALLBACK_URL: z
       .url({ protocol: /^https?$/, error: 'must be an http(s) URL' })
       .refine((value) => new URL(value).pathname === '/auth/callback', {
-        message: 'must end in /auth/callback',
+        error: 'must end in /auth/callback',
       })
       .refine((value) => value.startsWith('https:') || isLocalUrl(new URL(value)), {
-        message: 'must be https unless it is on localhost',
+        error: 'must be https unless it is on localhost',
       })
       .optional(),
     /** Signs the session cookies. */

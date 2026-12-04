@@ -673,6 +673,16 @@ two connections, so it runs only against Postgres. Tests never call a real model
 model is a fake or a stubbed SDK transport, and GitHub is an in-memory fake that, like GitHub,
 creates unknown labels on the fly, so a test fails if the write-back ever sends one.
 
+**`npm audit`** (checked 2026-12-04). ESLint and typescript-eslint were upgraded to releases
+with a fixed `minimatch` (and ESLint's `cross-spawn` to 7.1.2). What remains is 4 moderate
+findings, all one advisory: drizzle-kit 0.31.11 (the latest release) still pulls esbuild
+0.18.20 through `@esbuild-kit/esm-loader`, and esbuild up to 0.24.2 lets any website read
+responses from esbuild's development server
+([GHSA-67mh-4wv8-2f99](https://github.com/advisories/GHSA-67mh-4wv8-2f99)). `npm audit`'s only
+fix is drizzle-kit 0.18.1, a years-old release. It isn't exploitable here: drizzle-kit is a dev
+dependency used only by `db:generate` to load the schema, it never starts esbuild's server, and
+it isn't in the production install or the running app.
+
 ## How this was built
 
 This project is built with AI coding agents (Claude Code) under my direction: I set the goals,

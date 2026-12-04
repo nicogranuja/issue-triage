@@ -310,7 +310,8 @@ describe('MessagesTriageModel', () => {
       new Headers({ 'request-id': 'req_test', ...values });
     const body = (type: string) => ({ type: 'error', error: { type, message: type } });
 
-    it.each([
+    // Typed as plain errors: inferred, the table's element type is a union of SDK classes.
+    it.each<[string, Error, boolean]>([
       [
         'rate limited',
         new Anthropic.RateLimitError(429, body('rate_limit_error'), undefined, headers()),
