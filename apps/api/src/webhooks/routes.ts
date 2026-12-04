@@ -146,9 +146,12 @@ export const githubWebhookRoutes: FastifyPluginAsync<GithubWebhookOptions> = asy
     if (plan.kind === 'reject') {
       // Not recorded as delivered, so GitHub shows the failure and it can be redelivered once
       // the schema is fixed.
-      const problems = plan.error.issues.map((issue) => ({
+      // The path (schema keys and array indexes), the kind of problem, and the expected type:
+      // never zod's message, so no current or future message can quote a payload value.
+      const problems = plan.error.issues.slice(0, 10).map((issue) => ({
         path: issue.path.map(String).join('.'),
-        message: issue.message,
+        code: issue.code,
+        ...(issue.code === 'invalid_type' && { expected: issue.expected }),
       }));
       log.warn({ problems }, 'rejected webhook: unexpected payload');
       count(eventLabel(event), 'bad_request');

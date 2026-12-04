@@ -302,6 +302,52 @@ describe('log safety', () => {
     );
   });
 
+  it('logs where a webhook payload failed validation, never the values', async () => {
+    const database = await createMigratedTestDatabase();
+    try {
+      const logs = captureLogs();
+      const config = loadConfig({
+        GITHUB_WEBHOOK_SECRET: WEBHOOK_SECRET,
+        TRIAGE_PROVIDER: 'fake',
+        ALLOWED_HOSTS: 'localhost:80',
+      });
+      const app = await buildApp({ config, db: database.db, logger: logs.logger });
+      const payload = issuesPayload('issues.opened') as unknown as Record<string, unknown>;
+      // Every kind of failure, each carrying a canary: wrong formats, wrong types, bad enums.
+      payload.issue = {
+        ...(payload.issue as object),
+        title: 4_242_424_242,
+        body: { text: ISSUE_TITLE },
+        state: ISSUE_TITLE,
+        html_url: `not a url ${ISSUE_TITLE}`,
+        created_at: `${ISSUE_TITLE}-date`,
+        number: ISSUE_TITLE,
+        labels: [{ name: '' }, ISSUE_TITLE],
+        user: ISSUE_TITLE,
+      };
+      const response = await deliver(app, { event: 'issues', payload, secret: WEBHOOK_SECRET });
+      await app.close();
+
+      expect(response.statusCode).toBe(400);
+      expect(response.body).not.toContain(ISSUE_TITLE);
+      const rejected = logs
+        .entries()
+        .find((entry) => entry.msg === 'rejected webhook: unexpected payload');
+      const problems = rejected?.problems as { path: string; code: string }[] | undefined;
+      expect(problems?.length).toBeGreaterThanOrEqual(8);
+      expect(problems).toContainEqual({
+        path: 'issue.title',
+        code: 'invalid_type',
+        expected: 'string',
+      });
+      expect(problems).toContainEqual(expect.objectContaining({ path: 'issue.state' }));
+      expectNoCanaries(logs.text());
+      expect(logs.text()).not.toContain('4242424242');
+    } finally {
+      await database.close();
+    }
+  });
+
   it('keeps issue text, credentials, and the webhook secret out of the API logs', async () => {
     // A database where storing an issue fails, so the delivery's issue text ends up in the
     // parameters of the failed query.
