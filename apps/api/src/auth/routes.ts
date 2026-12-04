@@ -21,6 +21,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
 import type { AuthConfig } from '../config.js';
 import type { Database } from '../db/client.js';
+import { limitByClient, tooManyRequests, type RateLimit } from '../security/rate-limit.js';
 import { LOCAL_REVIEWER } from '../review/service.js';
 import {
   canReviewRepository,
@@ -59,6 +60,8 @@ export interface AuthOptions {
   /** GitHub's OAuth and API endpoints are called through this (tests pass a fake). */
   fetchImpl?: typeof fetch;
   githubApiUrl?: string;
+  /** `/auth/login`, per client. */
+  loginRateLimit: RateLimit;
 }
 
 /**
@@ -67,7 +70,7 @@ export interface AuthOptions {
  */
 export async function registerAuth(
   app: FastifyInstance,
-  { auth, db, fetchImpl = fetch, githubApiUrl }: AuthOptions,
+  { auth, db, fetchImpl = fetch, githubApiUrl, loginRateLimit }: AuthOptions,
 ): Promise<ResolveReviewer> {
   if (auth.mode === 'dev') {
     app.get('/auth/session', async (request, reply) =>
@@ -102,12 +105,17 @@ export async function registerAuth(
     return { ok: true, login: session.githubLogin };
   };
 
-  app.get('/auth/login', async (_request, reply) => {
+  // Anyone can start a sign-in, and each stores a row for 10 minutes: limited per client, and
+  // the rows in flight are capped overall (`saveLogin`).
+  app.get('/auth/login', { onRequest: limitByClient(loginRateLimit) }, async (_request, reply) => {
     const authorization = createAuthorization(
       { clientId: auth.clientId, redirectUri: auth.callbackUrl },
       auth.scopes,
     );
     const loginId = await saveLogin(db, authorization);
+    if (!loginId) {
+      return tooManyRequests(reply, LOGIN_TTL_MS / 1000);
+    }
     void reply.setCookie(LOGIN_COOKIE, loginId, {
       ...cookieOptions(auth),
       path: '/auth',

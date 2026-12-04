@@ -160,6 +160,15 @@ In dev mode the allowed names are `localhost`, `127.0.0.1`, and `[::1]` with the
 `name` or `name:port`) adds more, for example an internal name behind a proxy. `/healthz` is
 exempt, so load balancers can probe it by IP address; it answers only `{"status":"ok"}`.
 
+**Rate limits** (429 with `Retry-After`). `/auth/login`: 10 a minute per client, and at most
+1,000 sign-ins in flight overall (expired ones are deleted as new ones start). The review API:
+300 a minute per signed-in reviewer (all their sessions together), or per client when there is
+no reviewer. The webhook: 600 a minute per client, checked before the body is read or its
+signature computed. A client is its socket address (never `X-Forwarded-For`), and IPv6 clients
+are keyed by their /64. The limiter is in memory and **per process**: N processes allow N times
+the limits, so a larger deployment should also limit at its proxy. Behind a proxy every client
+shares the proxy's address, so the per-client limits become per-proxy limits.
+
 ## Review
 
 The review UI lists pending suggestions for open issues, most urgent first, then oldest first,

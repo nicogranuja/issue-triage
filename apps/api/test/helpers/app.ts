@@ -4,6 +4,7 @@ import { pino } from 'pino';
 import { buildApp } from '../../src/app.js';
 import { loadConfig } from '../../src/config.js';
 import type { DatabaseHandle } from '../../src/db/client.js';
+import type { RateLimits } from '../../src/security/rate-limit.js';
 import { signPayload } from '../../src/webhooks/signature.js';
 
 export const TEST_WEBHOOK_SECRET = 'test-webhook-secret-0123456789';
@@ -11,7 +12,11 @@ export const TEST_WEBHOOK_SECRET = 'test-webhook-secret-0123456789';
 export function createTestApp(
   database: DatabaseHandle,
   env: Record<string, string> = {},
-  options: { githubFetch?: typeof fetch; logger?: FastifyBaseLogger } = {},
+  options: {
+    githubFetch?: typeof fetch;
+    logger?: FastifyBaseLogger;
+    rateLimits?: Partial<RateLimits>;
+  } = {},
 ): Promise<FastifyInstance> {
   const config = loadConfig({
     GITHUB_WEBHOOK_SECRET: TEST_WEBHOOK_SECRET,
@@ -26,6 +31,7 @@ export function createTestApp(
     db: database.db,
     logger: options.logger ?? pino({ level: 'silent' }),
     ...(options.githubFetch && { githubFetch: options.githubFetch }),
+    ...(options.rateLimits && { rateLimits: options.rateLimits }),
   });
 }
 

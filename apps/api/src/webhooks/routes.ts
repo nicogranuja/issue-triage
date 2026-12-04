@@ -2,6 +2,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 
 import type { Database, Transaction } from '../db/client.js';
+import { limitByClient, type RateLimit } from '../security/rate-limit.js';
 import type { WEBHOOK_EVENTS } from '../telemetry/metrics.js';
 import { record, type WEBHOOK_OUTCOMES } from '../telemetry/metrics.js';
 import { claimDelivery } from './deliveries.js';
@@ -19,6 +20,8 @@ import { SIGNATURE_HEADER, verifySignature } from './signature.js';
 export interface GithubWebhookOptions {
   db: Database;
   secret: string;
+  /** Per client, before the body is read: bad signatures can't make it hash without limit. */
+  rateLimit: RateLimit;
 }
 
 /** Body of every 2xx webhook response. */
@@ -94,8 +97,12 @@ function planDelivery(event: string, action: string | null, payload: unknown): D
  */
 export const githubWebhookRoutes: FastifyPluginAsync<GithubWebhookOptions> = async (
   app,
-  { db, secret },
+  { db, secret, rateLimit },
 ) => {
+  // `onRequest` runs before the body is read, so a limited client costs neither the upload nor
+  // the HMAC.
+  app.addHook('onRequest', limitByClient(rateLimit));
+
   // The signature covers the exact bytes GitHub sent, so this plugin receives JSON bodies as raw
   // Buffers and parses them only after verifying. Plugin encapsulation keeps other routes on the
   // default parser. Issue payloads stay well under Fastify's default 1 MiB body limit.

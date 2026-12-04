@@ -7,7 +7,7 @@
  */
 import { createHash, randomBytes } from 'node:crypto';
 
-import { and, eq, gt, lt } from 'drizzle-orm';
+import { and, count, eq, gt, lt, lte } from 'drizzle-orm';
 
 import type { Database } from '../db/client.js';
 import { oauthLogins, sessions } from '../db/schema.js';
@@ -23,19 +23,37 @@ export function hashId(id: string): string {
   return createHash('sha256').update(id).digest('hex');
 }
 
+/**
+ * Sign-ins in flight at once, across all clients. Beyond it `/auth/login` answers 429 until
+ * some expire, so the table can't grow without bound whatever the per-client limit lets through.
+ */
+export const MAX_PENDING_LOGINS = 1000;
+
+/**
+ * Stores a sign-in in progress and returns its id, or null when `maxPending` are in flight.
+ * Expired rows are deleted first.
+ */
 export async function saveLogin(
   db: Database,
   login: { state: string; codeVerifier: string },
   now = new Date(),
-): Promise<string> {
+  maxPending = MAX_PENDING_LOGINS,
+): Promise<string | null> {
   const id = newId();
-  await db.insert(oauthLogins).values({
-    idHash: hashId(id),
-    state: login.state,
-    codeVerifier: login.codeVerifier,
-    expiresAt: new Date(now.getTime() + LOGIN_TTL_MS),
+  return db.transaction(async (tx) => {
+    await tx.delete(oauthLogins).where(lte(oauthLogins.expiresAt, now));
+    const [pending] = await tx.select({ count: count() }).from(oauthLogins);
+    if ((pending?.count ?? 0) >= maxPending) {
+      return null;
+    }
+    await tx.insert(oauthLogins).values({
+      idHash: hashId(id),
+      state: login.state,
+      codeVerifier: login.codeVerifier,
+      expiresAt: new Date(now.getTime() + LOGIN_TTL_MS),
+    });
+    return id;
   });
-  return id;
 }
 
 /** Takes a sign-in in progress: it can be used once, and not after it expires. */

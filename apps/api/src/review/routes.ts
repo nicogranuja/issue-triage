@@ -10,6 +10,7 @@ import { z } from 'zod';
 
 import type { ResolveReviewer } from '../auth/routes.js';
 import type { Database } from '../db/client.js';
+import { clientKey, RateLimiter, tooManyRequests, type RateLimit } from '../security/rate-limit.js';
 import { record } from '../telemetry/metrics.js';
 import {
   getSuggestionDetail,
@@ -32,6 +33,8 @@ export interface ReviewRoutesOptions {
   writeBackDelayMs: number;
   /** Who the reviewer is: a signed-in collaborator, or `local` in dev mode. */
   resolveReviewer: ResolveReviewer;
+  /** Per signed-in reviewer; requests without a reviewer are limited per client. */
+  rateLimit: RateLimit;
 }
 
 const idParamsSchema = z.object({
@@ -97,11 +100,20 @@ function sendReviewError(reply: FastifyReply, error: unknown): FastifyReply {
  */
 export const reviewRoutes: FastifyPluginAsync<ReviewRoutesOptions> = async (
   app,
-  { db, priorityLabels, writeBackDelayMs, resolveReviewer },
+  { db, priorityLabels, writeBackDelayMs, resolveReviewer, rateLimit },
 ) => {
   const reviewers = new WeakMap<object, string>();
+  const limiter = new RateLimiter(rateLimit);
   app.addHook('onRequest', async (request, reply) => {
     const result = await resolveReviewer(request);
+    // Keyed by the session's GitHub login (all of one reviewer's sessions share it), never by
+    // anything the request names; without a reviewer, by client address.
+    const retryAfter = limiter.hit(
+      result.ok ? `reviewer:${result.login}` : `client:${clientKey(request.ip)}`,
+    );
+    if (retryAfter > 0) {
+      return tooManyRequests(reply, retryAfter);
+    }
     if (!result.ok) {
       return reply.code(result.status).send({ error: result.error } satisfies ErrorResponse);
     }

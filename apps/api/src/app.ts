@@ -6,6 +6,7 @@ import type { Database } from './db/client.js';
 import { reviewRoutes } from './review/routes.js';
 import { healthRoutes } from './routes/health.js';
 import { registerHostCheck } from './security/hosts.js';
+import { DEFAULT_RATE_LIMITS, type RateLimits } from './security/rate-limit.js';
 import { githubWebhookRoutes } from './webhooks/routes.js';
 
 export interface AppDependencies {
@@ -15,6 +16,8 @@ export interface AppDependencies {
   /** GitHub sign-in's calls to GitHub go through this. Tests pass a fake. */
   githubFetch?: typeof fetch;
   githubApiUrl?: string;
+  /** Overrides of the per-process rate limits (tests use small ones). */
+  rateLimits?: Partial<RateLimits>;
 }
 
 /** Builds the HTTP app without listening, so tests can drive it with `app.inject()`. */
@@ -24,8 +27,10 @@ export async function buildApp({
   logger,
   githubFetch,
   githubApiUrl,
+  rateLimits: limitOverrides,
 }: AppDependencies): Promise<FastifyInstance> {
   const app = Fastify({ loggerInstance: logger });
+  const rateLimits = { ...DEFAULT_RATE_LIMITS, ...limitOverrides };
 
   // Log server-side failures with full detail, but never leak internals to the caller.
   app.setErrorHandler<FastifyError>((error, request, reply) => {
@@ -40,16 +45,22 @@ export async function buildApp({
   // First, so a request for another host name (DNS rebinding) reaches nothing else.
   registerHostCheck(app, config.server.allowedHosts);
   await app.register(healthRoutes);
-  await app.register(githubWebhookRoutes, { db, secret: config.github.webhookSecret });
+  await app.register(githubWebhookRoutes, {
+    db,
+    secret: config.github.webhookSecret,
+    rateLimit: rateLimits.webhook,
+  });
   const resolveReviewer = await registerAuth(app, {
     auth: config.auth,
     db,
+    loginRateLimit: rateLimits.login,
     ...(githubFetch && { fetchImpl: githubFetch }),
     ...(githubApiUrl && { githubApiUrl }),
   });
   await app.register(reviewRoutes, {
     db,
     resolveReviewer,
+    rateLimit: rateLimits.review,
     priorityLabels: config.review.priorityLabels,
     writeBackDelayMs: config.review.writeBackDelayMs,
   });

@@ -97,7 +97,12 @@ describe('GitHub sign-in', () => {
       { level: 'info' },
       { write: (line: string) => logLines.push(line) },
     );
-    app = await createTestApp(database, OAUTH_ENV, { githubFetch: github.fetch, logger });
+    app = await createTestApp(database, OAUTH_ENV, {
+      githubFetch: github.fetch,
+      logger,
+      // This suite signs in many times from one address; the limit has its own tests.
+      rateLimits: { login: { max: 1000, windowMs: 60_000 } },
+    });
   });
 
   afterAll(async () => {
