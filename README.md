@@ -146,6 +146,10 @@ token, or cookie values (`/auth/` URLs are logged without their query string). S
 Access is checked at sign-in, so someone removed from the repository keeps it until their
 session expires (at most `SESSION_TTL_HOURS`).
 
+When a session ends mid-review (it expired, or was signed out elsewhere), the first API call
+that answers 401 replaces the app with a "you've been signed out" screen and a sign-in link,
+rather than an API error.
+
 **Dev mode (local development only).** With none of the sign-in settings, there are no
 sessions: the API serves only requests from this machine (by socket address), all as the
 `local` reviewer, and logs a warning at startup. Never expose a dev-mode server to a network.
