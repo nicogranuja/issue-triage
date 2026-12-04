@@ -177,6 +177,35 @@ describe('review API', () => {
         expect(await storedVersion(stored.id)).toEqual(issue.githubUpdatedAt);
       });
 
+      it('clamps a version earlier than the issue itself up to its creation time', async () => {
+        const created = new Date('2026-10-01T09:00:00Z');
+        const updated = new Date('2026-11-01T12:00:00Z');
+        for (const [issueUpdatedAt, expected] of [
+          // A 1970 value would make the write-back walk every label event up to its page cap.
+          ['1970-01-01T00:00:00Z', created],
+          [new Date(created.getTime() - 1).toISOString(), created],
+          [created.toISOString(), created],
+          // Between creation and the stored version: kept as sent.
+          ['2026-10-15T00:00:00Z', new Date('2026-10-15T00:00:00Z')],
+        ] as const) {
+          const repo = await seedRepository(db(), {
+            labels: repositoryLabels.map((name) => ({ name, description: null, color: 'ededed' })),
+            labelsFetchedAt: new Date(),
+          });
+          const issue = await seedIssue(db(), repo.id, {
+            githubCreatedAt: created,
+            githubUpdatedAt: updated,
+          });
+          const suggestion = await seedSuggestion(db(), issue.id, { labels: ['bug'] });
+
+          const response = await review(suggestion.id, { decision: 'accept', issueUpdatedAt });
+
+          expect(response.statusCode, response.body).toBe(200);
+          const { review: stored } = reviewResponseSchema.parse(response.json());
+          expect(await storedVersion(stored.id), issueUpdatedAt).toEqual(expected);
+        }
+      });
+
       it('refuses a value that is not a timestamp with a time zone', async () => {
         const { suggestion } = await pendingSuggestion();
 

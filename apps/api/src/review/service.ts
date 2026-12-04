@@ -81,6 +81,7 @@ async function lockSuggestion(tx: Transaction, suggestionId: number) {
       issueRemovedAt: issues.removedAt,
       issueLabels: issues.labels,
       issueUpdatedAt: issues.githubUpdatedAt,
+      issueCreatedAt: issues.githubCreatedAt,
       repositoryLabels: repositories.labels,
     })
     .from(triageSuggestions)
@@ -99,15 +100,20 @@ type LockedSuggestion = NonNullable<Awaited<ReturnType<typeof lockSuggestion>>>;
  * changes on GitHub from this time on as ones the reviewer never saw, so an earlier time only ever
  * protects more of them. A client value later than the stored version can't be right (this app
  * never had that version to show) and is clamped to it, so no client can move the cut-off past
- * changes this app already knew about. Without a client value (older clients), the stored
- * version is used.
+ * changes this app already knew about. A value earlier than the issue's creation is clamped up
+ * to the creation time: no version of the issue is older, and a 1970 value would otherwise make
+ * the write-back walk every label event (up to its page cap) for nothing. Without a client value
+ * (older clients), the stored version is used.
  */
-export function reviewedIssueVersion(seen: string | undefined, stored: Date): Date {
+export function reviewedIssueVersion(seen: string | undefined, stored: Date, created: Date): Date {
   if (seen === undefined) {
     return stored;
   }
   const time = Date.parse(seen);
-  return !Number.isNaN(time) && time < stored.getTime() ? new Date(time) : stored;
+  if (Number.isNaN(time) || time >= stored.getTime()) {
+    return stored;
+  }
+  return time < created.getTime() ? created : new Date(time);
 }
 
 /** Throws the 409 that explains why a locked suggestion can't be reviewed, if it can't. */
@@ -180,7 +186,11 @@ export async function submitReview(
       .set({ status: 'reviewed', updatedAt: sql`now()` })
       .where(eq(triageSuggestions.id, suggestion.id));
 
-    const issueUpdatedAt = reviewedIssueVersion(request.issueUpdatedAt, suggestion.issueUpdatedAt);
+    const issueUpdatedAt = reviewedIssueVersion(
+      request.issueUpdatedAt,
+      suggestion.issueUpdatedAt,
+      suggestion.issueCreatedAt,
+    );
     const decision = DECISIONS[request.decision];
     const note = request.note === undefined || request.note === '' ? null : request.note;
     if (request.decision === 'reject') {
