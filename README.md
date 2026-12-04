@@ -169,6 +169,14 @@ are keyed by their /64. The limiter is in memory and **per process**: N processe
 the limits, so a larger deployment should also limit at its proxy. Behind a proxy every client
 shares the proxy's address, so the per-client limits become per-proxy limits.
 
+**CSRF.** Every route that changes data (review, undo, sign out) takes only JSON or no body: a
+cross-site form can send only form encodings or `text/plain` (refused with 415), and a
+cross-site `fetch` with JSON or `DELETE` needs a CORS preflight the API never grants. The
+session cookie is `SameSite=Lax`, so it isn't sent on cross-site POSTs or fetches anyway. As
+defense in depth, any non-GET request whose `Sec-Fetch-Site` isn't `same-origin`, or (without
+that header) whose `Origin` isn't the request's own host, gets 403. The webhook is exempt: GitHub
+calls it from its servers and it authenticates by signature.
+
 ## Review
 
 The review UI lists pending suggestions for open issues, most urgent first, then oldest first,
