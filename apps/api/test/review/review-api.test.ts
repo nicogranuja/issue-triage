@@ -17,6 +17,7 @@ import {
   triageJobs,
   triageSuggestions,
 } from '../../src/db/schema.js';
+import { reviewedIssueVersion } from '../../src/review/service.js';
 import { claimJob, releaseJob, scheduleRetry } from '../../src/triage/queue.js';
 import { createTestApp } from '../helpers/app.js';
 import { createMigratedTestDatabase, queryRows } from '../helpers/database.js';
@@ -204,6 +205,14 @@ describe('review API', () => {
           const { review: stored } = reviewResponseSchema.parse(response.json());
           expect(await storedVersion(stored.id), issueUpdatedAt).toEqual(expected);
         }
+      });
+
+      it('never raises the version above the stored one, whatever the creation time', () => {
+        const stored = new Date('2026-11-01T12:00:00Z');
+        // Inconsistent data (created after the stored update) must not move the cut-off later.
+        const createdLater = new Date('2026-11-02T00:00:00Z');
+        expect(reviewedIssueVersion('1970-01-01T00:00:00Z', stored, createdLater)).toEqual(stored);
+        expect(reviewedIssueVersion('2026-10-01T00:00:00Z', stored, createdLater)).toEqual(stored);
       });
 
       it('refuses a value that is not a timestamp with a time zone', async () => {

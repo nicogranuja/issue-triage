@@ -113,7 +113,9 @@ export function reviewedIssueVersion(seen: string | undefined, stored: Date, cre
   if (Number.isNaN(time) || time >= stored.getTime()) {
     return stored;
   }
-  return time < created.getTime() ? created : new Date(time);
+  // Never above the stored version, even if the stored creation time is somehow later.
+  const floor = Math.min(created.getTime(), stored.getTime());
+  return new Date(Math.max(time, floor));
 }
 
 /** Throws the 409 that explains why a locked suggestion can't be reviewed, if it can't. */
