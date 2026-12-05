@@ -43,7 +43,16 @@ import {
   type Verdict,
 } from './judge.js';
 import { costMetrics, type CostMetrics } from './metrics.js';
-import { FakePairwiseJudge, MessagesPairwiseJudge, type PairwiseJudge } from './pairwise.js';
+import {
+  comparePair,
+  FakePairwiseJudge,
+  MessagesPairwiseJudge,
+  pairwisePrompt,
+  preferenceJsonSchema,
+  type PairInput,
+  type PairVerdict,
+  type PairwiseJudge,
+} from './pairwise.js';
 import { costUsd } from './pricing.js';
 import type { RunResult } from './runner.js';
 
@@ -157,11 +166,12 @@ export function judgeCacheKey(config: JudgeConfig, input: JudgeInput): string {
   );
 }
 
-function readCache(dir: string, key: string): JudgeOutcome | null {
+/** The cached outcome under `key`, still to be cast by the caller; null on a miss. */
+function readCache(dir: string, key: string): unknown {
   try {
     const entry = JSON.parse(readFileSync(join(dir, `${key}.json`), 'utf8')) as {
       key?: unknown;
-      outcome?: JudgeOutcome;
+      outcome?: unknown;
     };
     return entry.key === key && entry.outcome ? entry.outcome : null;
   } catch {
@@ -169,7 +179,7 @@ function readCache(dir: string, key: string): JudgeOutcome | null {
   }
 }
 
-function writeCache(dir: string, key: string, outcome: JudgeOutcome): void {
+function writeCache(dir: string, key: string, outcome: unknown): void {
   mkdirSync(dir, { recursive: true });
   const path = join(dir, `${key}.json`);
   const temporary = `${path}.${process.pid}.tmp`;
@@ -237,7 +247,7 @@ export async function judgeItems({
       }
       signal.throwIfAborted();
       const key = judgeCacheKey(config, item.input);
-      const hit = cacheDir === undefined ? null : readCache(cacheDir, key);
+      const hit = (cacheDir === undefined ? null : readCache(cacheDir, key)) as JudgeOutcome | null;
       if (hit) {
         results[index] = { id: item.id, cacheKey: key, cached: true, outcome: hit };
         continue;
@@ -335,5 +345,115 @@ export function summarizeJudging(run: JudgeRun): JudgeSummary {
       run.config.kind === 'fake' ? 'local' : 'anthropic',
       costUsd,
     ),
+  };
+}
+
+/** One pair for the pairwise judge: the same case and rep, answered by both sides. */
+export interface PairItem {
+  id: string;
+  issue: PairInput['issue'];
+  keyPoints: readonly string[];
+  left: string;
+  right: string;
+}
+
+export type PairOutcome =
+  | { status: 'judged'; verdict: PairVerdict }
+  /** The judge answered, but unusably (a `JudgeError`): cached like a failed single verdict. */
+  | { status: 'failed'; message: string };
+
+export interface JudgedPair {
+  id: string;
+  cacheKey: string;
+  cached: boolean;
+  outcome: PairOutcome;
+}
+
+/**
+ * The cache key of a pair: what the judge is asked in both orders, with the judge's model, effort,
+ * and prompt version, so a change to any of them misses. Separate from single verdicts' keys.
+ */
+export function pairCacheKey(
+  judge: Pick<PairwiseJudge, 'modelId' | 'promptVersion'>,
+  effort: string | null,
+  { issue, keyPoints, left, right }: Omit<PairItem, 'id'>,
+): string {
+  return sha256(
+    JSON.stringify({
+      format: JUDGE_CACHE_FORMAT,
+      kind: 'pairwise',
+      model: judge.modelId,
+      effort,
+      promptVersion: judge.promptVersion,
+      prompts: [
+        pairwisePrompt({ issue, keyPoints, a: left, b: right }),
+        pairwisePrompt({ issue, keyPoints, a: right, b: left }),
+      ],
+      schema: preferenceJsonSchema,
+    }),
+  );
+}
+
+/**
+ * Runs the pairwise judge (both orders per pair) over `items`, `concurrency` pairs at a time,
+ * with the same cache rules as {@link judgeItems}: verdicts and `JudgeError` failures are cached,
+ * infrastructure errors (timeouts, rate limits) go to `errors` and are tried again next run.
+ * Results keep the order of `items`.
+ */
+export async function judgePairs({
+  items,
+  judge,
+  effort,
+  cacheDir,
+  concurrency = 1,
+  signal = new AbortController().signal,
+}: {
+  items: readonly PairItem[];
+  judge: PairwiseJudge;
+  /** The judge's effort, for the cache key; null for the fake judge. */
+  effort: string | null;
+  cacheDir?: string;
+  concurrency?: number;
+  signal?: AbortSignal;
+}): Promise<{ results: JudgedPair[]; errors: { id: string; error: SafeError }[] }> {
+  const results = new Array<JudgedPair | undefined>(items.length);
+  const errors = new Array<{ id: string; error: SafeError } | undefined>(items.length);
+  let next = 0;
+  const work = async () => {
+    while (next < items.length) {
+      const index = next++;
+      const item = items[index];
+      if (!item) {
+        break;
+      }
+      signal.throwIfAborted();
+      const { id, ...pair } = item;
+      const key = pairCacheKey(judge, effort, pair);
+      const hit = (cacheDir === undefined ? null : readCache(cacheDir, key)) as PairOutcome | null;
+      if (hit) {
+        results[index] = { id, cacheKey: key, cached: true, outcome: hit };
+        continue;
+      }
+      let outcome: PairOutcome;
+      try {
+        outcome = { status: 'judged', verdict: await comparePair(judge, pair, { signal }) };
+      } catch (error) {
+        if (!(error instanceof JudgeError)) {
+          signal.throwIfAborted();
+          errors[index] = { id, error: serializeError(error) };
+          continue;
+        }
+        outcome = { status: 'failed', message: error.message };
+      }
+      if (cacheDir !== undefined) {
+        writeCache(cacheDir, key, outcome);
+      }
+      results[index] = { id, cacheKey: key, cached: false, outcome };
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, concurrency) }, work));
+  return {
+    results: results.filter((result) => result !== undefined),
+    errors: errors.filter((error) => error !== undefined),
   };
 }

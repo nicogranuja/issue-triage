@@ -581,7 +581,9 @@ anything is built. Output goes to `.evals/comparisons/<time>-<a>-vs-<b>/`: `comp
 - **Pairwise judge.** With `--judge`, each case's two summaries go to the pairwise judge in both
   orders. The report gives A wins, B wins, ties (flips included), flips and the flip rate, and B's
   net preference per case (+1, 0, or -1) with its own interval. Identical summaries are ties
-  without a judge call. Pairwise verdicts aren't cached yet.
+  without a judge call. Pairs run `--concurrency` at a time (the two orders of one pair in
+  sequence), and a real judge's verdicts are cached in `judge-cache/` like single verdicts,
+  keyed by both orders' prompts, the judge model, effort, and prompt version.
 - **Illustrative only with a local provider.** If either side is `fake`, `oracle`, or `null`, the
   report says at the top that it isn't a measurement of triage quality. `--a null --b fake` shows
   the format: the keyword baseline beats "no labels" on label F1, as a keyword rule should, and

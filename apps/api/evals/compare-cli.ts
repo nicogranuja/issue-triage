@@ -21,7 +21,6 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { serializeError } from '../src/logging.js';
 import { PROMPT_VERSION } from '../src/triage/prompt.js';
 import { loadFixtures } from './cases.js';
 import {
@@ -44,15 +43,16 @@ import {
   type ComparisonReport,
 } from './compare.js';
 import { checkRealCalls, isEvalProvider, isJudgeKind, JUDGE_KINDS } from './guard.js';
-import { JudgeError } from './judge.js';
 import {
   createPairwiseJudge,
   createSummaryJudge,
   itemsFromRun,
   judgeConfigOf,
   judgeItems,
+  judgePairs,
+  type PairItem,
 } from './judging.js';
-import { comparePair, tallyPairs, type PairVerdict } from './pairwise.js';
+import { tallyPairs, type PairVerdict } from './pairwise.js';
 import { runEval } from './runner.js';
 
 const side = (letter: 'a' | 'b') =>
@@ -225,40 +225,56 @@ export async function compareMain(argv: readonly string[], deps: CliDeps): Promi
       const verdicts: { caseKey: string; verdict: PairVerdict }[] = [];
       let identical = 0;
       let failed = 0;
+      const caseKey = (id: string) => id.slice(0, id.lastIndexOf('#'));
+      const pairs: PairItem[] = [];
       for (const item of itemsFromRun(runA, fixtures).items) {
         const right = summariesB.get(item.id);
         if (right === undefined) {
           continue;
         }
-        const key = item.id.slice(0, item.id.lastIndexOf('#'));
         const left = item.input.summary;
         if (left === right) {
           identical += 1;
           verdicts.push({
-            caseKey: key,
+            caseKey: caseKey(item.id),
             verdict: { winner: 'tie', flipped: false, orders: ['tie', 'tie'], usage: [] },
           });
           pairRows.push({ id: item.id, identical: true, winner: 'tie' });
           continue;
         }
-        try {
-          const verdict = await comparePair(
-            pairJudge.judge,
-            { issue: item.input.issue, keyPoints: item.input.keyPoints, left, right },
-            { signal: abort.signal },
-          );
-          verdicts.push({ caseKey: key, verdict });
-          pairRows.push({ id: item.id, ...verdict, winner: winnerLabel(verdict.winner) });
-        } catch (error) {
-          abort.signal.throwIfAborted();
-          if (error instanceof JudgeError) {
-            failed += 1;
-            pairRows.push({ id: item.id, failed: error.message });
-          } else {
-            judgeErrors.push({ id: item.id, pairwise: true, error: serializeError(error) });
-          }
-        }
+        pairs.push({
+          id: item.id,
+          issue: item.input.issue,
+          keyPoints: item.input.keyPoints,
+          left,
+          right,
+        });
       }
+      const judgedPairs = await judgePairs({
+        items: pairs,
+        judge: pairJudge.judge,
+        effort: options.config.effort,
+        ...(options.cacheDir !== undefined && { cacheDir: options.cacheDir }),
+        concurrency: options.concurrency,
+        signal: abort.signal,
+      });
+      for (const { id, cached, outcome } of judgedPairs.results) {
+        if (outcome.status === 'failed') {
+          failed += 1;
+          pairRows.push({ id, cached, failed: outcome.message });
+          continue;
+        }
+        verdicts.push({ caseKey: caseKey(id), verdict: outcome.verdict });
+        pairRows.push({
+          id,
+          cached,
+          ...outcome.verdict,
+          winner: winnerLabel(outcome.verdict.winner),
+        });
+      }
+      judgeErrors.push(
+        ...judgedPairs.errors.map(({ id, error }) => ({ id, pairwise: true, error })),
+      );
       pairwise = {
         judge: { model: pairJudge.judge.modelId, promptVersion: pairJudge.judge.promptVersion },
         tally: { ...tallyPairs(verdicts.map((v) => v.verdict)), identical, failed },
