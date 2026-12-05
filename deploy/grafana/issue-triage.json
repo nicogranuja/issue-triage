@@ -1231,7 +1231,7 @@
     {
       "type": "timeseries",
       "title": "GitHub requests by operation and status",
-      "description": "GitHub REST API requests per second, by operation and status class (network_error and timeout: no response).",
+      "description": "GitHub REST API requests per second, by operation and status class (network_error, timeout, and aborted, where the caller gave up first: no response).",
       "id": 25,
       "datasource": {
         "type": "prometheus",

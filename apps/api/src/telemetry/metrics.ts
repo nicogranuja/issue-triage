@@ -83,7 +83,16 @@ export const GITHUB_OPERATIONS = [
   'remove_label',
 ] as const;
 export const HTTP_METHODS = ['GET', 'POST', 'DELETE'] as const;
-export const STATUS_CLASSES = ['2xx', '3xx', '4xx', '5xx', 'network_error', 'timeout'] as const;
+/** `network_error`, `timeout`, `aborted` (the caller gave up first): no response arrived. */
+export const STATUS_CLASSES = [
+  '2xx',
+  '3xx',
+  '4xx',
+  '5xx',
+  'network_error',
+  'timeout',
+  'aborted',
+] as const;
 export const QUEUE_STATES = ['due', 'delayed', 'running'] as const;
 const BOOLEAN = ['true', 'false'] as const;
 

@@ -491,12 +491,11 @@ export class GitHubClient {
         const started = performance.now();
         const outcome: { status: StatusClass } = { status: 'network_error' };
         try {
-          return await this.#send(method, url, signal, body, (code, timedOut) => {
-            if (code !== null) {
+          return await this.#send(method, url, signal, body, (code) => {
+            if (typeof code === 'number') {
               span.setAttribute('http.response.status_code', code);
             }
-            outcome.status =
-              code === null ? (timedOut ? 'timeout' : 'network_error') : statusClass(code);
+            outcome.status = typeof code === 'number' ? statusClass(code) : code;
           });
         } finally {
           const labels = { operation, 'http.request.method': method, status_class: outcome.status };
@@ -513,8 +512,8 @@ export class GitHubClient {
     url: URL,
     signal: AbortSignal | undefined,
     body: unknown,
-    /** The response's status, or null with whether it timed out when none arrived. */
-    onStatus: (status: number | null, timedOut: boolean) => void,
+    /** The response's status, or why none arrived. */
+    onStatus: (status: number | 'aborted' | 'timeout' | 'network_error') => void,
   ): Promise<Response> {
     const headers: Record<string, string> = {
       accept: 'application/vnd.github+json',
@@ -540,10 +539,12 @@ export class GitHubClient {
       });
     } catch (error) {
       if (signal?.aborted) {
-        // The caller gave up (for example, the worker is shutting down): not a GitHub problem.
+        // The caller gave up (for example, the worker is shutting down): not a GitHub problem,
+        // and counted apart from network errors so it doesn't look like one.
+        onStatus('aborted');
         throw error;
       }
-      onStatus(null, timeout.aborted);
+      onStatus(timeout.aborted ? 'timeout' : 'network_error');
       if (timeout.aborted) {
         throw new GitHubApiError(
           `${method} ${url.pathname} failed: timed out after ${this.#timeoutMs} ms`,
@@ -560,7 +561,7 @@ export class GitHubClient {
       );
     }
 
-    onStatus(response.status, false);
+    onStatus(response.status);
     if (response.ok) {
       return response;
     }
