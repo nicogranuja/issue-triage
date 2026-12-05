@@ -207,7 +207,14 @@ const serverEnvSchema = processEnvSchema
     }
   });
 
-/** Default model per provider. Bedrock ids carry an `anthropic.` prefix. */
+/**
+ * Default model per provider. Bedrock goes through the `bedrock-mantle` endpoint (the SDK's
+ * `AnthropicBedrockMantle`), which takes the bare `anthropic.` model id: per Bedrock's model card
+ * for Claude Opus 5.5, geo (`us.`) and global (`global.`) inference profile ids are "N/A" there,
+ * and in-Region inference is offered in us-east-1, ap-southeast-4, and us-gov-west-1. Those
+ * prefixed ids are for the `bedrock-runtime` endpoint, which this app doesn't use.
+ * https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-5-5.html
+ */
 export const DEFAULT_TRIAGE_MODELS: Record<TriageProvider, string> = {
   anthropic: 'claude-opus-5-5',
   bedrock: 'anthropic.claude-opus-5-5',

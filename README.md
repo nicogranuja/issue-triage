@@ -360,6 +360,15 @@ fingerprints every version and fails if one changes.
 | `ANTHROPIC_API_KEY`         | (unset)           | Read by the Anthropic SDK                              |
 | `AWS_REGION`                | (unset)           | Required for Bedrock; credentials use the AWS chain    |
 
+**Bedrock model ids.** The app calls Bedrock's `bedrock-mantle` endpoint (the Messages API,
+through the SDK's `AnthropicBedrockMantle`), and there the id is the bare
+`anthropic.claude-opus-5-5`: [Bedrock's model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-5-5.html)
+lists no geo (`us.`) or global (`global.`) inference profile for that endpoint, and in-Region
+inference in `us-east-1`, `ap-southeast-4`, and `us-gov-west-1` only, so set `AWS_REGION` to one
+of those. The prefixed ids (`us.anthropic.claude-opus-5-5`, `global.anthropic.claude-opus-5-5`)
+belong to the `bedrock-runtime` endpoint, where the bare id works in-Region only in `eu-west-2`.
+Checked against the docs on 2026-12-05, without a live call.
+
 Provider credentials are read by the SDKs from the environment and never pass through the
 app's configuration. On the Anthropic API, requests opt into server-side refusal fallbacks, so a
 benign issue that trips a safety classifier (a security bug report, say) is answered by a
