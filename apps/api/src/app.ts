@@ -19,6 +19,8 @@ export interface AppDependencies {
   githubApiUrl?: string;
   /** Overrides of the per-process rate limits (tests use small ones). */
   rateLimits?: Partial<RateLimits>;
+  /** Deadline for `/readyz`'s database round trip. */
+  readinessTimeoutMs?: number;
 }
 
 /** Builds the HTTP app without listening, so tests can drive it with `app.inject()`. */
@@ -29,6 +31,7 @@ export async function buildApp({
   githubFetch,
   githubApiUrl,
   rateLimits: limitOverrides,
+  readinessTimeoutMs,
 }: AppDependencies): Promise<FastifyInstance> {
   const app = Fastify({ loggerInstance: logger });
   const rateLimits = { ...DEFAULT_RATE_LIMITS, ...limitOverrides };
@@ -46,7 +49,10 @@ export async function buildApp({
   // First, so a request for another host name (DNS rebinding) reaches nothing else.
   registerHostCheck(app, config.server.allowedHosts);
   registerCrossSiteCheck(app);
-  await app.register(healthRoutes);
+  await app.register(healthRoutes, {
+    db,
+    ...(readinessTimeoutMs !== undefined && { readinessTimeoutMs }),
+  });
   await app.register(githubWebhookRoutes, {
     db,
     secret: config.github.webhookSecret,

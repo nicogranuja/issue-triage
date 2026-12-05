@@ -161,8 +161,15 @@ sessions: the API serves only requests from this machine (by socket address), al
 In dev mode the allowed names are `localhost`, `127.0.0.1`, and `[::1]` with the API's port
 (`npm run dev` adds the same names with the Vite port, since its proxy forwards the browser's
 `Host`). With sign-in on, it is the callback URL's host. `ALLOWED_HOSTS` (comma separated,
-`name` or `name:port`) adds more, for example an internal name behind a proxy. `/healthz` is
-exempt, so load balancers can probe it by IP address; it answers only `{"status":"ok"}`.
+`name` or `name:port`) adds more, for example an internal name behind a proxy. `/healthz` and
+`/readyz` are exempt, so load balancers can probe them by IP address; they say only up or down.
+
+**Health checks.** `GET /healthz` is liveness: `{"status":"ok"}` whenever the process can serve
+requests, without touching the database (so a database outage doesn't get the process
+restarted). `GET /readyz` is readiness: one `select 1` round trip with a 2-second deadline, then
+200 `{"status":"ready"}` or 503 `{"status":"unavailable"}`, never the error or the timing. Point
+a load balancer's or orchestrator's readiness probe at `/readyz` and its liveness probe at
+`/healthz`.
 
 **Rate limits** (429 with `Retry-After`). `/auth/login`: 10 a minute per client, and at most
 1,000 sign-ins in flight overall (expired ones are deleted as new ones start). The review API:

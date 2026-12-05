@@ -20,6 +20,12 @@ export const healthResponseSchema = z.object({
 });
 export type HealthResponse = z.infer<typeof healthResponseSchema>;
 
+/** Response body of `GET /readyz`, a readiness check: 200 with `ready`, 503 with `unavailable`. */
+export const readinessResponseSchema = z.object({
+  status: z.enum(['ready', 'unavailable']),
+});
+export type ReadinessResponse = z.infer<typeof readinessResponseSchema>;
+
 /** Body of every error response. */
 export const errorResponseSchema = z.object({ error: z.string() });
 export type ErrorResponse = z.infer<typeof errorResponseSchema>;

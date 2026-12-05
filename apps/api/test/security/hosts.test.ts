@@ -141,10 +141,14 @@ describe('the Host header check', () => {
     expect((await get(oauthApp, '/auth/login', 'triage.example.com')).statusCode).toBe(302);
   });
 
-  it('keeps /healthz reachable under any Host, for load balancer probes', async () => {
+  it('keeps /healthz and /readyz reachable under any Host, for load balancer probes', async () => {
     const response = await get(devApp, '/healthz', '10.1.2.3:3000');
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({ status: 'ok' });
+    const ready = await get(oauthApp, '/readyz', '10.1.2.3:3000');
+    expect(ready.statusCode).toBe(200);
+    expect(ready.json()).toEqual({ status: 'ready' });
+    expect((await get(devApp, '/readyz/../api/repositories', 'evil.example')).statusCode).toBe(421);
     // Only the route itself: a look-alike path is still checked.
     expect((await get(devApp, '/healthz/../api/repositories', 'evil.example')).statusCode).toBe(
       421,

@@ -7,15 +7,15 @@
  * it. The header is read raw: `X-Forwarded-Host` and the like are never consulted, and a missing
  * header is refused.
  *
- * `/healthz` is exempt: load balancers and orchestrators probe it by IP address, and it says
- * only `{"status":"ok"}`.
+ * `/healthz` and `/readyz` are exempt: load balancers and orchestrators probe them by IP address,
+ * and they say only up or down.
  */
 import type { FastifyInstance } from 'fastify';
 
 const LOOPBACK_HOSTNAMES = ['localhost', '127.0.0.1', '[::1]'];
 
 /** Paths answered whatever the `Host`. Matched against the route, not the raw URL. */
-const HOST_EXEMPT_ROUTES = new Set(['/healthz']);
+const HOST_EXEMPT_ROUTES = new Set(['/healthz', '/readyz']);
 
 /** `host:port`, plus the bare host when the port is the protocol's default (both are valid). */
 function withPort(hostname: string, port: number, defaultPort: number): string[] {
