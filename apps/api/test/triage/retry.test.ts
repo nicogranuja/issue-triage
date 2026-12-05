@@ -2,6 +2,8 @@ import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import type { DatabaseHandle } from '../../src/db/client.js';
+import { writeBackUntouched } from '../../src/review/queries.js';
+import { undoReview } from '../../src/review/service.js';
 import {
   issues,
   repositories,
@@ -89,10 +91,11 @@ describe('retryFailedJobs', () => {
       status: 'pending',
       attempts: 0,
       leaseToken: null,
-      lockedBy: null,
       lockedUntil: null,
       finishedAt: null,
     });
+    // Still marked as once claimed.
+    expect(reset.lockedBy).toBe('test-worker');
     // Due now, so the next claim takes it.
     expect((await claim()).jobId).toBe(job.jobId);
   });
@@ -176,6 +179,11 @@ describe('retryFailedJobs', () => {
     });
     expect((await row(triage.jobId)).status).toBe('failed');
     expect((await row(writeBack.jobId)).status).toBe('pending');
+    // It may have changed labels before it failed, so it still counts as started: no undo.
+    expect(writeBackUntouched(await row(writeBack.jobId))).toBe(false);
+    await expect(undoReview(db(), suggestion.id)).rejects.toMatchObject({
+      code: 'write_back_started',
+    });
   });
 
   it('keeps the old lease fenced off: only the next claim can finish the job', async () => {

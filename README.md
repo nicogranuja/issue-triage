@@ -420,7 +420,8 @@ It prints how many jobs failed, how many it reset (with their ids), and how many
 In one transaction, each failed job goes back to `pending` with its attempts at 0, due now; the
 running workers pick them up at their next poll. It never touches pending, running, succeeded,
 or cancelled jobs, and a failed row holds no lease, so no worker is still acting on one; the next
-claim gets a new lease token. A failed triage job is left alone when its issue has a newer triage
+claim gets a new lease token. A retried write-back still counts as started, so its review can't
+be undone (an earlier run may have changed labels). A failed triage job is left alone when its issue has a newer triage
 job (that one read newer text, or the issue was closed). A write-back whose review has since been
 followed by a newer review cancels itself when it runs, and a retried write-back never undoes a
 label someone changed on GitHub after the review. With PGlite, stop the API first: the embedded

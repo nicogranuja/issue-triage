@@ -37,7 +37,8 @@ export interface RetryFailedResult {
  * still be acting on it: the worker that failed it presented its lease token to do so, and any
  * worker that lost the lease earlier finds the token gone. The reset clears the lease columns
  * again for good measure, and the next claim mints a new token, which is the fence for the new
- * run.
+ * run. `locked_by` is left as it is, so a retried write-back still counts as started and can't
+ * be undone (see `writeBackUntouched`).
  *
  * One transaction: the candidate rows are locked with `for update`, and the update re-checks
  * `status = 'failed'`, so two operators running this at once can't reset a job twice (the second
@@ -90,8 +91,10 @@ export async function retryFailedJobs(
           attempts: 0,
           runAfter: sql`now()`,
           leaseToken: null,
-          lockedBy: null,
           lockedUntil: null,
+          // Kept: `locked_by` set is how undo knows a write-back was ever claimed, and so may
+          // have changed labels on GitHub. Cleared along with `attempts`, the reset job would
+          // look untouched and the reviewer could undo a review that is partly applied.
           finishedAt: null,
           updatedAt: sql`now()`,
         })
