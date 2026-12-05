@@ -25,6 +25,7 @@
     "test": "npm run test --workspaces --if-present",
     "build": "npm run build --workspaces --if-present",
     "seed": "npm run seed -w @issue-triage/api",
+    "jobs": "npm run jobs -w @issue-triage/api --",
     "eval": "npm run eval -w @issue-triage/api --"
   },
   "devDependencies": {

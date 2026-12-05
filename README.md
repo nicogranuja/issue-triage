@@ -379,6 +379,34 @@ ANTHROPIC_API_KEY=... npm run smoke:triage   # Bedrock also needs SMOKE_ALLOW_BE
 
 It does nothing without credentials, and it is not part of the test suite or CI.
 
+### Runbook: retrying failed jobs
+
+A job fails for good when it runs out of attempts (`TRIAGE_MAX_ATTEMPTS`) or hits an error that
+can't succeed on retry, such as a missing credential. Its `last_error` says why:
+
+```sql
+select id, kind, issue_id, attempts, finished_at, last_error
+from triage_jobs where status = 'failed' order by finished_at desc limit 20;
+```
+
+Once the cause is fixed (the key set, the GitHub outage over), put the jobs back in the queue:
+
+```sh
+npm run jobs -- retry --kind triage --dry-run                               # counts only, changes nothing
+npm run jobs -- retry --kind triage
+npm run jobs -- retry --kind write-back --since 2026-12-05T09:00:00Z       # only jobs that failed since then
+```
+
+It prints how many jobs failed, how many it reset (with their ids), and how many it left alone.
+In one transaction, each failed job goes back to `pending` with its attempts at 0, due now; the
+running workers pick them up at their next poll. It never touches pending, running, succeeded,
+or cancelled jobs, and a failed row holds no lease, so no worker is still acting on one; the next
+claim gets a new lease token. A failed triage job is left alone when its issue has a newer triage
+job (that one read newer text, or the issue was closed). A write-back whose review has since been
+followed by a newer review cancels itself when it runs, and a retried write-back never undoes a
+label someone changed on GitHub after the review. With PGlite, stop the API first: the embedded
+database belongs to one process.
+
 ## Evals (in progress)
 
 **No eval results are published.** The harness runs, but it has not been run against a real
