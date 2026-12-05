@@ -331,7 +331,9 @@ calls, and the lease outlasts it; a crashed worker's jobs are claimed again when
 expires, and a fencing token keeps a late worker from overwriting the next one's result. Rate
 limits, outages, and timeouts retry with exponential backoff and jitter (honoring `Retry-After`),
 up to `TRIAGE_MAX_ATTEMPTS`; authentication, unknown-model, and invalid-output errors fail at
-once. Deleted and transferred issues are marked removed and their jobs cancelled.
+once. So do missing credentials (no `ANTHROPIC_API_KEY`, or nothing in the AWS credential chain
+for Bedrock), with a `last_error` that says what to set; see the
+[runbook](#runbook-retrying-failed-jobs) for requeueing the jobs once it's fixed. Deleted and transferred issues are marked removed and their jobs cancelled.
 
 Prompt versions live in a registry in [`prompt.ts`](apps/api/src/triage/prompt.ts) and are
 never edited once released: a change is a new version. `TRIAGE_PROMPT_VERSION` picks one, and the

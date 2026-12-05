@@ -1,3 +1,7 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import Anthropic from '@anthropic-ai/sdk';
 import { AnthropicBedrockMantle } from '@anthropic-ai/bedrock-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -5,6 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadProcessConfig } from '../../src/config.js';
 import { FakeTriageModel } from '../../src/triage/fake-model.js';
 import { MessagesTriageModel } from '../../src/triage/messages-model.js';
+import { ModelConfigError, TriageModelError } from '../../src/triage/model.js';
+import { errorType } from '../../src/telemetry/metrics.js';
 import { createTriageModel, SDK_OPEN_TELEMETRY } from '../../src/triage/providers.js';
 import { sampleInput, sampleSuggestion } from '../helpers/triage.js';
 
@@ -134,6 +140,109 @@ describe('createTriageModel', () => {
       model: 'claude-sonnet-5-5',
       output_config: { effort: 'low' },
     });
+  });
+});
+
+describe('missing credentials', () => {
+  let emptyConfigDir: string;
+
+  beforeEach(async () => {
+    // Nothing from this machine may be picked up: no key in the environment, and an empty SDK
+    // config directory in place of the user's.
+    for (const name of [
+      'ANTHROPIC_API_KEY',
+      'ANTHROPIC_AUTH_TOKEN',
+      'ANTHROPIC_PROFILE',
+      'ANTHROPIC_BASE_URL',
+      'AWS_BEARER_TOKEN_BEDROCK',
+      'AWS_PROFILE',
+    ]) {
+      vi.stubEnv(name, undefined);
+    }
+    emptyConfigDir = await mkdtemp(join(tmpdir(), 'issue-triage-no-credentials-'));
+    vi.stubEnv('ANTHROPIC_CONFIG_DIR', emptyConfigDir);
+  });
+
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await rm(emptyConfigDir, { recursive: true, force: true });
+  });
+
+  it('fails an Anthropic request with no API key as a permanent configuration error', async () => {
+    const api = messagesApi('claude-opus-5-5');
+    const model = await createTriageModel(
+      loadProcessConfig({ TRIAGE_PROVIDER: 'anthropic' }).triage,
+      { fetch: api.fetch },
+    );
+
+    const error: unknown = await model
+      .suggest(sampleInput, { signal: signal() })
+      .catch((reason: unknown) => reason);
+
+    expect(error).toBeInstanceOf(ModelConfigError);
+    expect(error).toMatchObject({
+      name: 'ModelConfigError',
+      retryable: false,
+      message: expect.stringContaining('Set ANTHROPIC_API_KEY') as unknown,
+    });
+    expect(api.requests).toHaveLength(0);
+    expect(errorType(error)).toBe('ModelConfigError');
+  });
+
+  it('fails a Bedrock request when the AWS credential chain finds nothing', async () => {
+    const api = messagesApi('anthropic.claude-opus-5-5');
+    // What the AWS SDK's chain throws (from @smithy/property-provider) when every provider fails.
+    const chainError = Object.assign(new Error('Could not load credentials from any providers'), {
+      name: 'CredentialsProviderError',
+    });
+    const resolveChain = vi.fn(() => Promise.reject(chainError));
+    const client = new AnthropicBedrockMantle({
+      awsRegion: 'us-west-2',
+      maxRetries: 0,
+      fetch: api.fetch,
+      providerChainResolver: () => Promise.resolve(resolveChain),
+    });
+    const model = new MessagesTriageModel({
+      provider: 'bedrock',
+      modelId: 'anthropic.claude-opus-5-5',
+      effort: 'medium',
+      createMessage: (params, options) => client.beta.messages.create(params, options),
+    });
+
+    const error: unknown = await model
+      .suggest(sampleInput, { signal: signal() })
+      .catch((reason: unknown) => reason);
+
+    expect(resolveChain).toHaveBeenCalled();
+    expect(error).toBeInstanceOf(ModelConfigError);
+    expect(error).toMatchObject({
+      retryable: false,
+      message: expect.stringContaining('no AWS credentials were found for Bedrock') as unknown,
+    });
+    expect(api.requests).toHaveLength(0);
+  });
+
+  it('still retries a Bedrock connection failure that has nothing to do with credentials', async () => {
+    const client = new AnthropicBedrockMantle({
+      awsRegion: 'us-west-2',
+      apiKey: 'bedrock-test-key',
+      maxRetries: 0,
+      fetch: () => Promise.reject(new TypeError('fetch failed')),
+    });
+    const model = new MessagesTriageModel({
+      provider: 'bedrock',
+      modelId: 'anthropic.claude-opus-5-5',
+      effort: 'medium',
+      createMessage: (params, options) => client.beta.messages.create(params, options),
+    });
+
+    const error: unknown = await model
+      .suggest(sampleInput, { signal: signal() })
+      .catch((reason: unknown) => reason);
+
+    expect(error).toBeInstanceOf(TriageModelError);
+    expect(error).not.toBeInstanceOf(ModelConfigError);
+    expect(error).toMatchObject({ retryable: true });
   });
 });
 

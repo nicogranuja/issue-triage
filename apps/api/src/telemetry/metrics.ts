@@ -56,6 +56,7 @@ export const ERROR_TYPES = [
   'TriageModelError',
   'InvalidModelOutputError',
   'ModelRefusalError',
+  'ModelConfigError',
   'GitHubApiError',
   'DrizzleQueryError',
   'timeout',

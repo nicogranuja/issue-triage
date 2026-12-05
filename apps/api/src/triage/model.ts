@@ -157,3 +157,17 @@ export class ModelRefusalError extends TriageModelError {
     this.usageByModel = usageByModel;
   }
 }
+
+/**
+ * The provider's SDK found no usable credentials: no API key, no AWS credentials in the chain, an
+ * unresolvable profile. Configuration, so retrying can't help; the job fails at once with a
+ * `last_error` that says what to set. Once it's fixed, `npm run jobs -- retry` requeues the jobs.
+ */
+export class ModelConfigError extends TriageModelError {
+  override name = 'ModelConfigError';
+
+  constructor(message: string, cause: unknown) {
+    // Fixed text written here, never the SDK's, so it is safe for logs as it stands.
+    super(message, { retryable: false, cause, logMessage: message });
+  }
+}

@@ -2,6 +2,7 @@ import Anthropic from '@anthropic-ai/sdk';
 
 import {
   InvalidModelOutputError,
+  ModelConfigError,
   ModelRefusalError,
   TriageModelError,
   type ModelUsage,
@@ -112,13 +113,60 @@ function retryAfterMs(headers: Headers | undefined): number | undefined {
   return seconds > 0 ? seconds * 1000 : undefined;
 }
 
+type MessagesProvider = 'anthropic' | 'bedrock';
+
+const MISSING_CREDENTIALS: Record<MessagesProvider, string> = {
+  anthropic:
+    'Configuration error: no Anthropic API credentials were found. Set ANTHROPIC_API_KEY, then retry the failed jobs.',
+  bedrock:
+    'Configuration error: no AWS credentials were found for Bedrock. Configure the AWS credential chain (environment, profile, or instance role), then retry the failed jobs.',
+};
+
+/**
+ * The SDK message for a client with no credentials at all. SDK 1.x throws it as a plain `Error`,
+ * with no subclass or code to match, so this one case is matched on its text; a test runs the real
+ * SDK without credentials, so an SDK upgrade that rewords it fails there.
+ */
+const NO_AUTH_METHOD = 'Could not resolve authentication method';
+
+/**
+ * Whether the SDK failed before sending anything because it has no usable credentials.
+ *
+ * - Bedrock with SigV4: the AWS credential chain found nothing. The SDK wraps the chain's
+ *   `CredentialsProviderError` (from `@smithy/property-provider`, matched by name since it isn't a
+ *   direct dependency) in an `APIConnectionError`, which would otherwise be retried as a network
+ *   failure.
+ * - The Anthropic API with no key at all: see {@link NO_AUTH_METHOD}.
+ *
+ * An invalid key is different: the API answers 401 (`AuthenticationError`), which is already
+ * permanent.
+ */
+function isMissingCredentials(error: unknown): boolean {
+  if (error instanceof Anthropic.APIConnectionError) {
+    for (let cause = error.cause; cause instanceof Error; cause = cause.cause) {
+      if (cause.name === 'CredentialsProviderError') {
+        return true;
+      }
+    }
+    return false;
+  }
+  return (
+    error instanceof Error &&
+    Object.getPrototypeOf(error) === Error.prototype &&
+    error.message.startsWith(NO_AUTH_METHOD)
+  );
+}
+
 /**
  * Maps SDK errors to retryable or permanent triage failures. The SDK has already retried
  * transient errors a couple of times by then; these decide whether the job queue tries again
  * later. Authentication, permission, unknown-model, and malformed-request errors are permanent:
  * retrying cannot fix configuration.
  */
-function toTriageError(error: unknown): unknown {
+function toTriageError(error: unknown, provider: MessagesProvider): unknown {
+  if (isMissingCredentials(error)) {
+    return new ModelConfigError(MISSING_CREDENTIALS[provider], error);
+  }
   if (!(error instanceof Anthropic.APIError) || error instanceof Anthropic.APIUserAbortError) {
     return error;
   }
@@ -245,7 +293,7 @@ export class MessagesTriageModel implements TriageModel {
       if (signal.aborted) {
         throw signal.reason;
       }
-      throw toTriageError(error);
+      throw toTriageError(error, this.provider);
     }
   }
 }
