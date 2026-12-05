@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { encodeLabelSegment, GitHubApiError, GitHubClient } from '../../src/github/client.js';
+import { WritePacer } from '../../src/github/pacing.js';
 
 interface RecordedRequest {
   method: string;
@@ -249,7 +250,8 @@ describe('GitHubClient issue labels', () => {
 
   it('keeps any label name inside its own path segment', async () => {
     const { fetch, requests } = fakeFetch(() => json([]));
-    const client = new GitHubClient({ fetch });
+    // No gap: pacing has its own tests.
+    const client = new GitHubClient({ fetch, writePacer: new WritePacer(0) });
 
     for (const name of ['...', 'a/b', '../x', '?x=1', '#frag', 'área: ünicode', '%2e%2e']) {
       await client.removeLabel('lumen-labs', 'lumen', 42, name);

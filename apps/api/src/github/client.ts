@@ -4,6 +4,7 @@ import { LOG_MESSAGE } from '../logging.js';
 import type { GITHUB_OPERATIONS, STATUS_CLASSES } from '../telemetry/metrics.js';
 import { record } from '../telemetry/metrics.js';
 import { inSpan, SpanKind } from '../telemetry/tracing.js';
+import { WritePacer } from './pacing.js';
 
 type Operation = (typeof GITHUB_OPERATIONS)[number];
 type StatusClass = (typeof STATUS_CLASSES)[number];
@@ -103,6 +104,11 @@ export interface GitHubClientOptions {
   fetch?: typeof fetch;
   /** Clock used to turn `X-RateLimit-Reset` into a delay. */
   now?: () => number;
+  /**
+   * Spaces out this client's writes (label adds and removes); reads are never delayed. Share one
+   * pacer per process. Defaults to a new one with GitHub's recommended one-second gap.
+   */
+  writePacer?: WritePacer;
 }
 
 const labelsSchema = z.array(
@@ -221,6 +227,7 @@ export class GitHubClient {
   readonly #maxPages: number;
   readonly #fetch: typeof fetch;
   readonly #now: () => number;
+  readonly #writePacer: WritePacer;
 
   constructor(options: GitHubClientOptions = {}) {
     this.#token = options.token;
@@ -229,6 +236,7 @@ export class GitHubClient {
     this.#maxPages = options.maxPages ?? 10;
     this.#fetch = options.fetch ?? globalThis.fetch;
     this.#now = options.now ?? Date.now;
+    this.#writePacer = options.writePacer ?? new WritePacer();
   }
 
   /** Lists every label defined in a repository, following pagination. */
@@ -439,12 +447,30 @@ export class GitHubClient {
     return url;
   }
 
+  /** One request. Writes wait their turn in the write pacer first; reads go straight out. */
+  #request(
+    operation: Operation,
+    method: 'GET' | 'POST' | 'DELETE',
+    url: URL,
+    signal: AbortSignal | undefined,
+    body?: unknown,
+  ): Promise<Response> {
+    if (method !== 'GET') {
+      // Paced outside the span, so the span and the duration metric time only the request.
+      return this.#writePacer.run(
+        () => this.#tracedRequest(operation, method, url, signal, body),
+        signal,
+      );
+    }
+    return this.#tracedRequest(operation, method, url, signal, body);
+  }
+
   /**
    * One request, in a client span, counted with its duration by status class. The span records the
    * method, the path template, and the status: never the path itself (it holds repository and
    * label names), the query, a header, or a body.
    */
-  #request(
+  #tracedRequest(
     operation: Operation,
     method: 'GET' | 'POST' | 'DELETE',
     url: URL,

@@ -289,6 +289,13 @@ A write-back job turns a review into label changes on the issue:
 - **Undo.** The job waits `WRITE_BACK_DELAY_MS` (10 seconds) before it is due. Until a worker
   claims it, undo deletes the review and its job and puts the suggestion back in the queue.
 
+**Pacing.** GitHub's [REST API best practices](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api)
+ask for "at least one second between each request" when making many `POST`, `PATCH`, `PUT`, or
+`DELETE` requests, and for serial rather than concurrent requests, to avoid the secondary rate
+limits. Each process sends its label adds and removes one at a time, each at least
+`GITHUB_WRITE_INTERVAL_MS` (1 second) after the previous one finished, whatever the worker's
+concurrency; reads are not delayed. N worker processes can still write N times as fast.
+
 **Token permissions.** A fine-grained token with access to the repositories you triage, with
 **Issues: read and write** and **Metadata: read** (always included). With
 `WRITE_BACK_MODE=dry-run`, Issues read-only is enough. A classic token needs `public_repo`
@@ -344,6 +351,7 @@ fingerprints every version and fails if one changes.
 | `TRIAGE_MAX_ATTEMPTS`       | `5`               | Runs per job before it fails for good                  |
 | `GITHUB_TOKEN`              | (unset)           | Reads labels, writes reviews back (see above)          |
 | `WRITE_BACK_MODE`           | `github`          | `dry-run` records changes without calling GitHub       |
+| `GITHUB_WRITE_INTERVAL_MS`  | `1000`            | Minimum gap between this process's GitHub writes       |
 | `WRITE_BACK_DELAY_MS`       | `10000`           | Wait before writing a review back: the undo window     |
 | `PRIORITY_LABELS`           | (unset)           | JSON map from priority to label; unmapped: not written |
 | `SEED_DEMO_DATA`            | `false`           | Load demo data into an empty database at startup       |

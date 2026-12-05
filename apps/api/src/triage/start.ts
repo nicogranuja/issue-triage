@@ -3,6 +3,7 @@ import type { Logger } from 'pino';
 import type { ProcessConfig } from '../config.js';
 import type { Database } from '../db/client.js';
 import { GitHubClient } from '../github/client.js';
+import { WritePacer } from '../github/pacing.js';
 import { RepositoryLabelCache } from './labels.js';
 import { createTriageModel } from './providers.js';
 import { TriageWorker } from './worker.js';
@@ -39,7 +40,11 @@ export async function startTriageWorker(
   }
 
   const model = await createTriageModel(config.triage);
-  const github = new GitHubClient({ token: config.github.token });
+  // One client, so one write pacer, per process.
+  const github = new GitHubClient({
+    token: config.github.token,
+    writePacer: new WritePacer(config.github.writeIntervalMs),
+  });
   const labels = new RepositoryLabelCache(db, github);
   const worker = new TriageWorker({
     db,

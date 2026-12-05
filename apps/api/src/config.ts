@@ -1,6 +1,7 @@
 import { PRIORITIES, type PriorityLabels } from '@issue-triage/shared';
 import { z } from 'zod';
 
+import { DEFAULT_WRITE_INTERVAL_MS } from './github/pacing.js';
 import { LOG_MESSAGE } from './logging.js';
 import { allowedHosts } from './security/hosts.js';
 import { PROMPT_VERSION, PROMPT_VERSIONS, type PromptVersion } from './triage/prompt.js';
@@ -56,6 +57,16 @@ const processEnvSchema = databaseEnvSchema
       .default('info'),
     /** Read access to repository labels. Optional: public repositories work without it. */
     GITHUB_TOKEN: z.string().min(1).optional(),
+    /**
+     * Minimum gap between this process's GitHub writes (label adds and removes). GitHub asks for
+     * at least a second between mutating requests; reads are not paced.
+     */
+    GITHUB_WRITE_INTERVAL_MS: z.coerce
+      .number()
+      .int()
+      .min(0)
+      .max(60_000)
+      .default(DEFAULT_WRITE_INTERVAL_MS),
     TRIAGE_PROVIDER: z.enum(TRIAGE_PROVIDERS),
     /** Overrides the provider's default model id. */
     TRIAGE_MODEL: z.string().min(1).optional(),
@@ -230,7 +241,7 @@ export interface ProcessConfig {
   database: DatabaseConfig;
   triage: TriageConfig;
   worker: WorkerConfig;
-  github: { token?: string };
+  github: { token?: string; writeIntervalMs: number };
 }
 
 /**
@@ -260,7 +271,7 @@ export interface Config extends ProcessConfig {
     /** `Host` header values the API answers (the DNS-rebinding check). */
     allowedHosts: string[];
   };
-  github: { token?: string; webhookSecret: string };
+  github: { token?: string; writeIntervalMs: number; webhookSecret: string };
   review: { priorityLabels: PriorityLabels; writeBackDelayMs: number };
   auth: AuthConfig;
   seedDemoData: boolean;
@@ -312,7 +323,10 @@ function toProcessConfig(env: z.output<typeof processEnvSchema>): ProcessConfig 
       maxAttempts: env.TRIAGE_MAX_ATTEMPTS,
       writeBackMode: env.WRITE_BACK_MODE,
     },
-    github: env.GITHUB_TOKEN ? { token: env.GITHUB_TOKEN } : {},
+    github: {
+      ...(env.GITHUB_TOKEN && { token: env.GITHUB_TOKEN }),
+      writeIntervalMs: env.GITHUB_WRITE_INTERVAL_MS,
+    },
   };
 }
 

@@ -103,7 +103,7 @@ describe('loadConfig', () => {
       },
       logLevel: 'info',
       database: { driver: 'pglite', dataDir: '.data/pglite' },
-      github: { webhookSecret: required.GITHUB_WEBHOOK_SECRET },
+      github: { writeIntervalMs: 1000, webhookSecret: required.GITHUB_WEBHOOK_SECRET },
       triage: {
         provider: 'anthropic',
         model: 'claude-opus-5-5',
@@ -195,6 +195,7 @@ describe('loadConfig', () => {
   it('passes the GitHub token through when set', () => {
     expect(loadConfig({ ...required, GITHUB_TOKEN: 'ghp_example' }).github).toEqual({
       token: 'ghp_example',
+      writeIntervalMs: 1000,
       webhookSecret: required.GITHUB_WEBHOOK_SECRET,
     });
   });
@@ -264,7 +265,17 @@ describe('triage configuration', () => {
   });
 
   it('does not need the webhook secret for the standalone worker', () => {
-    expect(loadProcessConfig({ TRIAGE_PROVIDER: 'fake' }).github).toEqual({});
+    expect(loadProcessConfig({ TRIAGE_PROVIDER: 'fake' }).github).toEqual({
+      writeIntervalMs: 1000,
+    });
+    expect(
+      loadProcessConfig({ TRIAGE_PROVIDER: 'fake', GITHUB_WRITE_INTERVAL_MS: '250' }).github,
+    ).toEqual({ writeIntervalMs: 250 });
+    for (const value of ['-1', '60001', 'soon']) {
+      expect(() =>
+        loadProcessConfig({ TRIAGE_PROVIDER: 'fake', GITHUB_WRITE_INTERVAL_MS: value }),
+      ).toThrow(/GITHUB_WRITE_INTERVAL_MS/);
+    }
   });
 
   it('keeps provider credentials out of the configuration', () => {
