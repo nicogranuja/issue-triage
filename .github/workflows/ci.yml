@@ -106,7 +106,7 @@ jobs:
           retention-days: 7
 
   image:
-    name: Container image
+    name: Container image and Compose example
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:

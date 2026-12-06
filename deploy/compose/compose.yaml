@@ -1,0 +1,99 @@
+# NOT FOR PRODUCTION. For trying issue-triage out on one machine: Postgres, a one-off
+# migration, the API (which also serves the review UI), and a triage worker, all from the
+# repository's Dockerfile. It runs the fake model (no API key, no model calls), demo data, and
+# dry-run write-back (nothing is written to GitHub), with NODE_ENV=development.
+#
+#   cp deploy/compose/example.env "$HOME/issue-triage.env"   # fill in the values; keep it private
+#   openssl rand -hex 32 > "$HOME/issue-triage-db-password"  # the same value goes in DATABASE_URL
+#   export ISSUE_TRIAGE_ENV_FILE="$HOME/issue-triage.env"
+#   export ISSUE_TRIAGE_DB_PASSWORD_FILE="$HOME/issue-triage-db-password"
+#   docker compose -f deploy/compose/compose.yaml up --build -d
+#   curl http://127.0.0.1:3000/readyz
+#
+# The review UI at http://localhost:3000 needs GitHub sign-in here (see example.env). Dev mode
+# (no sign-in) answers the review API only from the API's own machine, and inside a container a
+# browser on the host is another machine, so the UI shows the signed-out screen.
+#
+# Every published port listens on the host's loopback only. Postgres is not published.
+name: issue-triage
+
+# Every app role runs the same image, built from the repository root.
+x-app: &app
+  build: ../..
+  image: issue-triage:local
+  # DATABASE_URL, GITHUB_WEBHOOK_SECRET, and optionally the GitHub sign-in settings. Never
+  # written here.
+  env_file:
+    - ${ISSUE_TRIAGE_ENV_FILE:?set ISSUE_TRIAGE_ENV_FILE to the path of an env file (see deploy/compose/example.env)}
+  # The worker puts its running jobs back on SIGTERM; give it a moment.
+  stop_grace_period: 30s
+
+x-app-environment: &app-environment
+  NODE_ENV: development
+  TRIAGE_PROVIDER: fake
+  WRITE_BACK_MODE: dry-run
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: issue_triage
+      POSTGRES_DB: issue_triage
+      POSTGRES_PASSWORD_FILE: /run/secrets/db-password
+    secrets:
+      - db-password
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD', 'pg_isready', '-U', 'issue_triage', '-d', 'issue_triage']
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  migrate:
+    <<: *app
+    command: ['node', 'dist/db/migrate.js']
+    environment:
+      <<: *app-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *app
+    environment:
+      <<: *app-environment
+      # Loads the demo repositories into an empty database.
+      SEED_DEMO_DATA: 'true'
+      # The worker service runs the jobs.
+      TRIAGE_WORKER_CONCURRENCY: '0'
+    ports:
+      - '127.0.0.1:3000:3000' # the API and the review UI
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/readyz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 2s
+      timeout: 5s
+      retries: 30
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  worker:
+    <<: *app
+    command: ['node', 'dist/worker.js']
+    environment:
+      <<: *app-environment
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+secrets:
+  db-password:
+    file: ${ISSUE_TRIAGE_DB_PASSWORD_FILE:?set ISSUE_TRIAGE_DB_PASSWORD_FILE to the path of a file holding the Postgres password}
+
+volumes:
+  postgres-data:
