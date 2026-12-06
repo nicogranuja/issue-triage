@@ -104,3 +104,129 @@ jobs:
           name: playwright-traces
           path: apps/web/test-results/
           retention-days: 7
+
+  image:
+    name: Container image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: issue_triage
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      IMAGE: issue-triage:ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Dockerfile's Node version matches .nvmrc
+        run: |
+          nvmrc=$(tr -d '[:space:]' < .nvmrc)
+          img=$(sed -n 's/^ARG NODE_VERSION=//p' Dockerfile)
+          echo ".nvmrc: $nvmrc, Dockerfile: $img"
+          test -n "$nvmrc" && test "$nvmrc" = "$img"
+      - name: docker build
+        run: docker build --build-arg VERSION=ci --build-arg REVISION="$GITHUB_SHA" -t "$IMAGE" .
+      - name: Labels, a non-root user, production dependencies only
+        run: |
+          test "$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE")" = "$GITHUB_SHA"
+          user=$(docker inspect --format '{{.Config.User}}' "$IMAGE")
+          echo "image user: $user"
+          test "$user" = "1000:1000"
+          test "$(docker run --rm "$IMAGE" id -u)" = 1000
+          # Dev tools are not installed; the API's runtime dependencies are.
+          docker run --rm "$IMAGE" sh -c '! test -e /app/node_modules/vitest && ! test -e /app/node_modules/drizzle-kit && test -e /app/node_modules/fastify'
+          docker run --rm "$IMAGE" sh -c '! test -e /app/apps/api/src && ! test -e /app/apps/api/test'
+      - name: The production defaults refuse the fake model and a missing sign-in
+        run: |
+          code=0
+          docker run --rm -e TRIAGE_PROVIDER=fake -e GITHUB_WEBHOOK_SECRET=placeholder-not-a-secret \
+            "$IMAGE" 2> err.txt || code=$?
+          cat err.txt
+          test "$code" -eq 1
+          grep -q 'fake is for tests and local development' err.txt
+          grep -q 'GitHub sign-in is required in production' err.txt
+      # Dev-mode-equivalent settings: the fake model, dry-run write-back, no sign-in, and the
+      # CI service's throwaway Postgres. Nothing here calls a model or GitHub.
+      - name: Migrate, then run the API and the worker against Postgres
+        run: |
+          secret=$(openssl rand -hex 32)
+          cat > "$RUNNER_TEMP/app.env" <<ENV
+          NODE_ENV=development
+          TRIAGE_PROVIDER=fake
+          WRITE_BACK_MODE=dry-run
+          GITHUB_WEBHOOK_SECRET=$secret
+          DATABASE_URL=postgres://postgres:postgres@host.docker.internal:5432/issue_triage
+          ENV
+          run() { docker run --env-file "$RUNNER_TEMP/app.env" --add-host=host.docker.internal:host-gateway "$@"; }
+          run --rm "$IMAGE" node dist/db/migrate.js
+          run -d --name api -p 127.0.0.1:3000:3000 -e TRIAGE_WORKER_CONCURRENCY=0 "$IMAGE"
+          run -d --name worker "$IMAGE" node dist/worker.js
+          for _ in $(seq 30); do
+            curl -s -o /dev/null http://127.0.0.1:3000/healthz && break
+            sleep 1
+          done
+          code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+          test "$(code http://127.0.0.1:3000/healthz)" = 200
+          test "$(code http://127.0.0.1:3000/readyz)" = 200
+          # The review UI, served by the API.
+          test "$(code http://127.0.0.1:3000/)" = 200
+          curl -sSf http://127.0.0.1:3000/ | grep -q '<div id="root">'
+          # The DNS-rebinding check: a Host that isn't the app's.
+          test "$(code -H 'Host: rebound.example' http://127.0.0.1:3000/)" = 421
+          # Dev mode trusts only the container's own loopback: the host is another machine.
+          test "$(code http://127.0.0.1:3000/api/queue)" = 401
+          for _ in $(seq 30); do
+            docker logs worker 2>&1 | grep -q 'triage worker started' && break
+            sleep 1
+          done
+          docker logs worker 2>&1 | grep -q 'triage worker started'
+          rm "$RUNNER_TEMP/app.env"
+          if docker logs api 2>&1 | grep -qF "$secret"; then echo "the webhook secret is in the logs"; exit 1; fi
+      - name: Stop cleanly
+        run: |
+          start=$(date +%s)
+          docker stop -t 30 api worker
+          echo "stopped in $(( $(date +%s) - start ))s"
+          docker logs api 2>&1 | tail -n 5
+          docker logs worker 2>&1 | tail -n 5
+          test "$(docker inspect --format '{{.State.ExitCode}}' api)" -eq 0
+          test "$(docker inspect --format '{{.State.ExitCode}}' worker)" -eq 0
+          docker logs api 2>&1 | grep -q 'shutting down'
+          docker logs worker 2>&1 | grep -q 'triage worker stopped'
+          docker rm api worker
+      - name: docker compose example
+        env:
+          COMPOSE_FILE: deploy/compose/compose.yaml
+          ISSUE_TRIAGE_ENV_FILE: ${{ runner.temp }}/compose.env
+          ISSUE_TRIAGE_DB_PASSWORD_FILE: ${{ runner.temp }}/db-password
+        run: |
+          password=$(openssl rand -hex 32)
+          printf '%s\n' "$password" > "$ISSUE_TRIAGE_DB_PASSWORD_FILE"
+          sed -e "s/PASSWORD@/$password@/" -e "s/^GITHUB_WEBHOOK_SECRET=$/GITHUB_WEBHOOK_SECRET=$(openssl rand -hex 32)/" \
+            deploy/compose/example.env > "$ISSUE_TRIAGE_ENV_FILE"
+          docker compose config -q
+          # The CI job's own Postgres service already has 5432; Compose doesn't publish its own.
+          docker compose up -d --build
+          for _ in $(seq 60); do
+            curl -sf -o /dev/null http://127.0.0.1:3000/readyz && break
+            sleep 2
+          done
+          docker compose ps -a
+          docker compose logs migrate api worker
+          curl -sSf http://127.0.0.1:3000/healthz
+          curl -sSf http://127.0.0.1:3000/readyz
+          test "$(docker compose ps -a --format '{{.ExitCode}}' migrate)" = 0
+          docker compose logs worker | grep -q 'triage worker started'
+          docker compose logs api | grep -q 'loaded demo data'
+          docker compose down -v -t 30

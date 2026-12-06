@@ -1,0 +1,21 @@
+# Send the build only what it compiles. Ignoring everything else also keeps local secrets
+# (.env), local databases (.data/), and eval output (.evals/) out of the build context.
+*
+!package.json
+!package-lock.json
+!.npmrc
+!tsconfig.base.json
+!packages/shared/
+!apps/api/
+!apps/web/
+# Built and installed inside the image, never copied from this machine.
+**/node_modules/
+**/dist/
+**/*.tsbuildinfo
+# Not part of the build.
+**/.data/
+**/.evals/
+**/.env
+**/.env.*
+apps/web/test-results/
+apps/web/playwright-report/
