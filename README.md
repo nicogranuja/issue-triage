@@ -8,22 +8,28 @@ duplicates, and a summary as structured output. A reviewer accepts, edits, or re
 suggestion in a fast, keyboard-driven React UI, and accepted changes are written back to GitHub.
 An eval harness measures suggestion quality.
 
-## Status: work in progress
+## Status
+
+v0.1.0 is released; see the [changelog](CHANGELOG.md). Evals run in CI on the fake provider
+only, and no quality results are published (see [Evals](#evals)).
 
 - [x] Monorepo, CI, database schema and migrations, verified and idempotent webhook ingestion
 - [x] Triage engine: Claude structured output, provider interface, Postgres job queue
 - [x] Review UI: keyboard-driven queue with accept, edit, and reject, and write-back to GitHub
 - [x] Evals and observability: suggestion quality metrics, OpenTelemetry, Grafana dashboard
-- [ ] Auth and release: GitHub OAuth, rate limiting, security pass, Docker, docs, v0.1.0
+- [x] Auth and release: GitHub OAuth, rate limiting, security pass, Docker, docs, v0.1.0
 
 ## Layout
 
-| Path              | What it is                                                       |
-| ----------------- | ---------------------------------------------------------------- |
-| `apps/api`        | Fastify API, review API, worker (triage and write-back), schema  |
-| `apps/web`        | React + Vite + TanStack Query review UI, component and e2e tests |
-| `packages/shared` | Domain types, the API contract (Zod), label-change planning      |
-| `deploy/grafana`  | Grafana dashboard for the Prometheus metrics                     |
+| Path              | What it is                                                         |
+| ----------------- | ------------------------------------------------------------------ |
+| `apps/api`        | Fastify API, review API, worker (triage and write-back), schema    |
+| `apps/web`        | React + Vite + TanStack Query review UI, component and e2e tests   |
+| `packages/shared` | Domain types, the API contract (Zod), label-change planning        |
+| `deploy/grafana`  | Grafana dashboard for the Prometheus metrics                       |
+| `deploy/compose`  | Docker Compose example for trying the app on one machine           |
+| `Dockerfile`      | One image for the API (with the review UI), worker, and migrations |
+| `docs`            | [Design decisions](docs/decisions.md) and the README screenshots   |
 
 ![The review queue, light theme](docs/queue-light.png)
 
@@ -33,6 +39,7 @@ An eval harness measures suggestion quality.
 ![The review queue, dark theme](docs/queue-dark.png)
 ![Editing a suggestion before applying it, light theme](docs/detail-light.png)
 ![Editing a suggestion before applying it, dark theme](docs/detail-dark.png)
+![The sign-in screen, light theme](docs/sign-in-light.png)
 
 </details>
 
@@ -66,6 +73,47 @@ To run against your own repositories, copy `.env.example` to `.env`, set
 To use a Postgres server instead, set `DATABASE_URL` in `.env` and apply migrations with
 `npm run db:migrate -w @issue-triage/api`.
 
+## Run in a container
+
+The [`Dockerfile`](Dockerfile) builds one image for every role, on `node:24-slim`, running as
+UID 1000 with the API's production dependencies only. The command picks the role:
+
+```sh
+docker build -t issue-triage .
+docker run --rm --env-file app.env issue-triage node dist/db/migrate.js   # migrations, then exit
+docker run -d --env-file app.env -p 127.0.0.1:3000:3000 issue-triage      # API + review UI
+docker run -d --env-file app.env issue-triage node dist/worker.js         # a triage worker
+```
+
+The image defaults to `NODE_ENV=production`, so it needs `DATABASE_URL` (a Postgres server;
+PGlite is for one local process), `GITHUB_WEBHOOK_SECRET`, the GitHub sign-in settings, and a
+real provider; it refuses the fake model and dev mode. It listens on `0.0.0.0:3000` inside the
+container and serves the review UI from the API (`WEB_DIST_DIR`). Set
+`TRIAGE_WORKER_CONCURRENCY=0` on the API when separate workers run the jobs. `docker stop` sends
+SIGTERM: the worker puts its running jobs back and the server closes. For a Prometheus scrape
+from outside the container, `OTEL_EXPORTER_PROMETHEUS_HOST=0.0.0.0` (it has no authentication;
+don't publish it). The image is built and tested in CI but not published.
+
+**Trying it with Docker Compose.** [`deploy/compose/compose.yaml`](deploy/compose/compose.yaml)
+runs Postgres, the migrations, the API, and a worker with the fake model, demo data, and dry-run
+write-back. It is **not for production**: it runs with `NODE_ENV=development`, and its published
+port listens on 127.0.0.1 only. Secrets come from files outside the repository:
+
+```sh
+cp deploy/compose/example.env "$HOME/issue-triage.env"   # then fill it in
+openssl rand -hex 32 > "$HOME/issue-triage-db-password"  # also goes in its DATABASE_URL
+export ISSUE_TRIAGE_ENV_FILE="$HOME/issue-triage.env"
+export ISSUE_TRIAGE_DB_PASSWORD_FILE="$HOME/issue-triage-db-password"
+docker compose -f deploy/compose/compose.yaml up --build -d
+curl http://127.0.0.1:3000/readyz
+```
+
+The password file must be readable by the Postgres container's user. To review in the UI, set
+the GitHub sign-in settings in the env file (`example.env` says how): dev mode answers the review
+API only from the API's own machine, and a browser on the host is another machine to a container,
+so without sign-in the UI stops at the sign-in screen. For the UI without sign-in, use
+`npm run dev`.
+
 ### Receiving webhooks
 
 Create a repository webhook in GitHub that sends **Issues** and **Labels** events to
@@ -86,12 +134,18 @@ flowchart LR
   GH[GitHub] -- issues webhook --> WH[Webhook handler]
   WH -- issue + triage job,<br/>one transaction --> Q[(Postgres queue)]
   Q -- claim with SKIP LOCKED --> T[Triage job]
+  T -- structured output --> M[Claude: Anthropic API<br/>or Bedrock]
   T -- labels, priority,<br/>duplicates, summary --> S[(Pending suggestion)]
   S --> UI[Review UI]
   UI -- accept / edit / reject --> R[Review API]
   R -- review + write-back job,<br/>one transaction (outbox) --> Q
   Q -- after the undo window --> W[Write-back job]
   W -- re-read labels, then add / remove --> GH
+  F[Eval fixtures] --> E[npm run eval]
+  E -- same model interface --> M
+  T -. traces, metrics,<br/>no content .-> O[OpenTelemetry:<br/>OTLP, Prometheus, Grafana]
+  W -.-> O
+  R -.-> O
 ```
 
 1. **Webhook.** GitHub's `issues` events are verified (HMAC SHA-256), deduplicated by delivery
@@ -108,6 +162,26 @@ flowchart LR
    an accepted decision can never be lost between the two.
 6. **Write-back.** After a short undo window, a worker re-reads the repository's labels and the
    issue's labels from GitHub and applies the change.
+7. **Evals.** `npm run eval` runs labeled fixtures through the same model interface and scores
+   labels, priority, duplicates, injection resistance, and (with a judge) summaries, beside
+   baselines. Offline only; see [Evals](#evals).
+8. **Observability.** OpenTelemetry traces and metrics, off unless configured, with no issue text
+   or model output in them, and a Grafana dashboard; see [Observability](#observability).
+
+### Design decisions
+
+Each has a record with its alternatives and weak points in [docs/decisions.md](docs/decisions.md):
+
+1. Structured output restricted to the repository's labels, then checked again with Zod.
+2. A Postgres job queue with `SKIP LOCKED`, leases, and fencing tokens, instead of a broker.
+3. Write-back through an outbox, as a diff, with snapshot cut-offs, so a retry never undoes a
+   maintainer.
+4. Logging by allowlist, failing closed, so errors can't carry issue text or secrets into logs.
+5. Evals that claim only what has been run: fake-only CI, a guarded real-call path, and a judge
+   whose calibration caveats are stated.
+6. Sessions and least-privilege GitHub sign-in (no scope needed for a public repository).
+7. Telemetry that carries no content.
+8. One image, with the review UI served by the API on the same origin.
 
 ## Authentication
 
@@ -427,7 +501,7 @@ followed by a newer review cancels itself when it runs, and a retried write-back
 label someone changed on GitHub after the review. With PGlite, stop the API first: the embedded
 database belongs to one process.
 
-## Evals (in progress)
+## Evals
 
 **No eval results are published.** The harness runs, but it has not been run against a real
 model for this repository, and nothing in it claims a quality number.
@@ -615,7 +689,7 @@ so the cases can be split by where they came from.
 ## Observability
 
 Traces and metrics through OpenTelemetry, set up at process start in the API server and in
-`npm run worker` (`apps/api/src/telemetry/`). **Off unless configured**: with no `OTEL_*`
+the standalone worker (`apps/api/src/telemetry/`). **Off unless configured**: with no `OTEL_*`
 variables set, no SDK is registered, spans and metrics are no-ops, and nothing is sent or served.
 On shutdown both processes flush what is buffered (waiting at most 5 seconds) before they exit.
 
@@ -729,7 +803,10 @@ Playwright's Chromium. `npm run screenshots -w @issue-triage/web` regenerates th
 `docs/`.
 
 CI runs the full suite on PGlite, migrations plus the API tests against a `postgres:17` service
-container, and the Playwright test. The test that two workers never block on or share a job needs
+container, the Playwright test, and an image job: it builds the container image (without pushing
+it), checks it runs as a non-root user with production dependencies only, runs the migrations,
+the API, and a worker against Postgres with the fake model (`/healthz` and `/readyz` 200, 421
+for a foreign `Host`, a clean stop), and brings up the Compose example. The test that two workers never block on or share a job needs
 two connections, so it runs only against Postgres. Tests never call a real model or GitHub: the
 model is a fake or a stubbed SDK transport, and GitHub is an in-memory fake that, like GitHub,
 creates unknown labels on the fly, so a test fails if the write-back ever sends one.
