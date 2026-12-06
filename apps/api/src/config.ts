@@ -171,6 +171,8 @@ const serverEnvSchema = processEnvSchema
         ),
       ),
     PORT: z.coerce.number().int().min(0).max(65_535).default(3000),
+    /** Serve the web app's build from this directory (the container image sets it). */
+    WEB_DIST_DIR: z.string().min(1).optional(),
     /** Shared secret configured on the GitHub webhook; used to verify `X-Hub-Signature-256`. */
     GITHUB_WEBHOOK_SECRET: z.string().min(16, 'must be at least 16 characters'),
     /** Which label each priority writes to GitHub. Unset: priorities are not written. */
@@ -277,6 +279,8 @@ export interface Config extends ProcessConfig {
     port: number;
     /** `Host` header values the API answers (the DNS-rebinding check). */
     allowedHosts: string[];
+    /** The web app's build, served at `/` when set. */
+    webDistDir?: string;
   };
   github: { token?: string; writeIntervalMs: number; webhookSecret: string };
   review: { priorityLabels: PriorityLabels; writeBackDelayMs: number };
@@ -362,6 +366,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
         ...(auth.mode === 'github' && { callbackUrl: auth.callbackUrl }),
         extra: parsed.ALLOWED_HOSTS,
       }),
+      ...(parsed.WEB_DIST_DIR && { webDistDir: parsed.WEB_DIST_DIR }),
     },
     github: { ...base.github, webhookSecret: parsed.GITHUB_WEBHOOK_SECRET },
     review: {

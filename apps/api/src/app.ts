@@ -5,6 +5,7 @@ import type { Config } from './config.js';
 import type { Database } from './db/client.js';
 import { reviewRoutes } from './review/routes.js';
 import { healthRoutes } from './routes/health.js';
+import { webRoutes } from './routes/web.js';
 import { registerCrossSiteCheck } from './security/cross-site.js';
 import { registerHostCheck } from './security/hosts.js';
 import { DEFAULT_RATE_LIMITS, type RateLimits } from './security/rate-limit.js';
@@ -72,5 +73,8 @@ export async function buildApp({
     priorityLabels: config.review.priorityLabels,
     writeBackDelayMs: config.review.writeBackDelayMs,
   });
+  if (config.server.webDistDir) {
+    await app.register(webRoutes, { distDir: config.server.webDistDir });
+  }
   return app;
 }
