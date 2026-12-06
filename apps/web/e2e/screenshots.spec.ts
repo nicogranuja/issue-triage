@@ -46,3 +46,24 @@ for (const scheme of ['light', 'dark'] as const) {
     });
   });
 }
+
+test.describe('sign-in', () => {
+  test.use({ colorScheme: 'light' });
+
+  test('sign-in screen (light)', async ({ page }) => {
+    await page.setViewportSize({ width: 960, height: 420 });
+    // The e2e API runs in dev mode; answer the session check as a server with sign-in would
+    // before anyone has signed in.
+    await page.route('**/auth/session', (route) =>
+      route.fulfill({
+        status: 401,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'Sign in with GitHub to review' }),
+      }),
+    );
+    await page.goto('/');
+    await expect(page.getByRole('link', { name: 'Sign in with GitHub' })).toBeVisible();
+    await settle(page);
+    await page.screenshot({ path: docs('sign-in-light.png') });
+  });
+});
